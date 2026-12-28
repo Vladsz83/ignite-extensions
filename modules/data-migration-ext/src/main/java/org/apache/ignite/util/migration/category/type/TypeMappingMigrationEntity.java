@@ -17,40 +17,12 @@
 
 package org.apache.ignite.util.migration.category.type;
 
-/** Type mapping. */
-public class TypeMappingMigrationEntity {
-    /** */
-    private final byte platformId;
-
-    /** */
-    private final int typeId;
-
-    /** */
-    private final String name;
-
-    /**
-     * @param platformId Platform ID.
-     * @param typeId Type ID.
-     * @param name Class name.
-     */
-    public TypeMappingMigrationEntity(byte platformId, int typeId, String name) {
-        this.platformId = platformId;
-        this.typeId = typeId;
-        this.name = name;
-    }
-
-    /** @return Platform ID. */
-    public byte platformId() {
-        return platformId;
-    }
-
-    /** @return Type ID. */
-    public int typeId() {
-        return typeId;
-    }
-
-    /** @return Class name. */
-    public String typeName() {
-        return name;
-    }
+/**
+ * Maps a binary type ID to its class name on a particular platform.
+ *
+ * @param platformId Platform ID.
+ * @param typeId Binary type ID.
+ * @param typeName Class name.
+ */
+public record TypeMappingMigrationEntity(byte platformId, int typeId, String typeName) {
 }

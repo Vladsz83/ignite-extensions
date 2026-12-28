@@ -26,6 +26,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.apache.ignite.Ignition;
 import org.apache.ignite.cache.query.SqlFieldsQuery;
@@ -284,7 +285,7 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
 
     /** Runs migration from the configured source endpoint to the supplied destination. */
     protected void migrate(boolean srcThick, IgniteMigrationConsumer<?> dest, IgniteMigrationConfiguration cfg) throws Exception {
-        IgniteToIgniteMigration.start(sourceEndpoint(srcThick), dest, cfg.logger(log));
+        IgniteToIgniteMigration.start(sourceEndpoint(srcThick), dest, cfg, log);
     }
 
     /** Executes SQL against the PUBLIC schema. */
@@ -319,6 +320,24 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
         }
 
         return LOOPBACK_HOST + ':' + grid(nodeName).context().clientListener().port();
+    }
+
+    /** Test destination that uses an existing connection and delegates entity checks to the test. */
+    public record TestConsumer(Object origin, Consumer<Object> onEntity) implements IgniteMigrationConsumer<Object> {
+        /** {@inheritDoc} */
+        @Override public <E> void accept(IgniteMigrationCategory category, E entity) {
+            onEntity.accept(entity);
+        }
+
+        /** {@inheritDoc} */
+        @Override public void connect() {
+            // No-op.
+        }
+
+        /** {@inheritDoc} */
+        @Override public void close() {
+            // No-op.
+        }
     }
 
     /** Accepts records while retaining their versions, as a conflict-enabled destination does. */

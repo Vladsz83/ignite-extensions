@@ -17,36 +17,23 @@
 
 package org.apache.ignite.util.migration.category.metastorage;
 
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.function.Predicate;
 
-/** Filters metastorage values. */
-public final class MetastorageKeyFilter implements Predicate<String> {
-    /** */
-    private final Set<String> keysToSkip;
+import static java.util.stream.Collectors.toUnmodifiableSet;
 
-    /** */
-    private final List<String> keyPrefixesToSkip;
-
-    /**
-     * @param keysToSkip Keys that skip an entry on exact match, case-insensitive.
-     * @param keyPrefixesToSkip Key prefixes that skip an entry when the key starts with them, case-insensitive.
-     */
-    public MetastorageKeyFilter(Collection<String> keysToSkip, Collection<String> keyPrefixesToSkip) {
-        this.keysToSkip = new HashSet<>(keysToSkip.size(), 1.0f);
-
-        for (String key : keysToSkip)
-            this.keysToSkip.add(key.toLowerCase(Locale.ROOT));
-
-        this.keyPrefixesToSkip = new ArrayList<>();
-
-        for (String prefix : keyPrefixesToSkip)
-            this.keyPrefixesToSkip.add(prefix.toLowerCase(Locale.ROOT));
+/**
+ * Excludes metastorage keys by case-insensitive exact or prefix match.
+ *
+ * @param keysToSkip Exact keys to exclude.
+ * @param keyPrefixesToSkip Prefixes of keys to exclude.
+ */
+public record MetastorageKeyFilter(Collection<String> keysToSkip, Collection<String> keyPrefixesToSkip) implements Predicate<String> {
+    /** Normalizes the exclusions once and keeps an immutable copy for subsequent lookups. */
+    public MetastorageKeyFilter {
+        keysToSkip = keysToSkip.stream().map(key -> key.toLowerCase(Locale.ROOT)).collect(toUnmodifiableSet());
+        keyPrefixesToSkip = keyPrefixesToSkip.stream().map(prefix -> prefix.toLowerCase(Locale.ROOT)).toList();
     }
 
     /** {@inheritDoc} */

@@ -170,7 +170,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
                 dest.close();
             }
 
-            @Override public <ENTITY> void accept(IgniteMigrationCategory category, ENTITY entity) {
+            @Override public <E> void accept(IgniteMigrationCategory category, E entity) {
                 if (category == IgniteMigrationCategory.CACHE_ENTRY)
                     onEntry.run();
                 else
@@ -618,7 +618,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         IgniteCache<Integer, Object> cache = src.createCache(cacheCfg);
 
-        // The precompiled fixture is outside the normal classpath root so destination servers cannot load it.
+        // Only this loader has the isolated test classes on its classpath.
         try (URLClassLoader ldr = new URLClassLoader(new java.net.URL[] {getClass().getResource("/migration/isolated/")}, null)) {
             Class<?> cls = ldr.loadClass(typeName);
 

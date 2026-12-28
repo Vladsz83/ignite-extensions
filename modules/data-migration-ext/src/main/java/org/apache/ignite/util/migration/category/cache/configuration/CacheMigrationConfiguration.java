@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import org.apache.ignite.configuration.CacheConfiguration;
+import org.apache.ignite.internal.management.api.Argument;
 
 /** Caches migration configuration. */
 public class CacheMigrationConfiguration {
@@ -32,20 +33,23 @@ public class CacheMigrationConfiguration {
     private Set<String> grpNames = Collections.emptySet();
 
     /** */
+    @Argument(optional = true, description = "Create missing caches and keep existing ones")
     private boolean createCacheIfNotExists;
 
-    /** Whether destination cache creation is disabled. */
+    /** */
+    @Argument(optional = true, description = "Require the destination caches to exist")
     private boolean noCacheCreate;
 
-    /** Whether cache configuration enrichment is skipped for a thick source. */
-    private boolean skipCacheCfgEnrichment;
+    /** */
+    @Argument(optional = true, description = "Skip separately serialized cache configuration fields")
+    private boolean skipCacheConfigEnrichment;
 
     /**
      * @return Whether to skip cache configuration enrichment for a thick source.
      *     See {@link #setSkipCacheConfigEnrichment(boolean)}.
      */
     public boolean skipCacheConfigEnrichment() {
-        return skipCacheCfgEnrichment;
+        return skipCacheConfigEnrichment;
     }
 
     /**
@@ -56,7 +60,7 @@ public class CacheMigrationConfiguration {
      * @param val Whether to skip cache configuration enrichment.
      */
     public void setSkipCacheConfigEnrichment(boolean val) {
-        skipCacheCfgEnrichment = val;
+        skipCacheConfigEnrichment = val;
     }
 
     /** */

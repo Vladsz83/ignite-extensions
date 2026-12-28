@@ -17,8 +17,8 @@
 
 package org.apache.ignite.util.migration;
 
-import org.apache.ignite.IgniteLogger;
-import org.apache.ignite.logger.java.JavaLogger;
+import org.apache.ignite.internal.management.api.Argument;
+import org.apache.ignite.internal.management.api.NestedArguments;
 import org.apache.ignite.util.migration.category.cache.configuration.CacheMigrationConfiguration;
 import org.apache.ignite.util.migration.category.cache.data.CacheDataMigrationConfiguration;
 import org.apache.ignite.util.migration.category.metastorage.MetastorageMigrationConfiguration;
@@ -26,24 +26,30 @@ import org.apache.ignite.util.migration.category.metastorage.MetastorageMigratio
 /** The migration settings. Aggregates shared settings and per-category sub-configurations. */
 public class IgniteMigrationConfiguration {
     /** Cache configurations migration settings. */
+    @NestedArguments
     private final CacheMigrationConfiguration cache = new CacheMigrationConfiguration();
 
     /** Cache data migration settings. */
+    @NestedArguments
     private final CacheDataMigrationConfiguration cacheData = new CacheDataMigrationConfiguration();
 
     /** Metastorage migration settings. */
     private final MetastorageMigrationConfiguration metastorage = new MetastorageMigrationConfiguration();
 
-    /** Flag to skip binary types migration. */
+    /** */
+    @Argument(optional = true, description = "Skip binary metadata registration")
     private boolean noBinaryMetadataCreate;
 
-    /** Flag to skip types mapping migration. */
+    /** */
+    @Argument(optional = true, description = "Skip type mapping registration")
     private boolean noMappingsCreate;
 
-    /** Whether to migrate data structures. */
+    /** */
+    @Argument(optional = true, description = "Enable data structure migration if disabled in XML")
     private boolean moveDataStructures = true;
 
-    /** Whether existing data structures may be overwritten. */
+    /** */
+    @Argument(optional = true, description = "Overwrite existing data structures on the destination")
     private boolean overwriteDataStructures;
 
     /** @return Whether existing data structures may be overwritten. */
@@ -55,9 +61,6 @@ public class IgniteMigrationConfiguration {
     public void setOverwriteDataStructures(boolean val) {
         overwriteDataStructures = val;
     }
-
-    /** Logger. */
-    private IgniteLogger log = new JavaLogger();
 
     /** Validates shared and all category settings before either connection is opened. */
     public void validate() {
@@ -90,21 +93,6 @@ public class IgniteMigrationConfiguration {
     /** @param val Whether to include data structures. */
     public void setMoveDataStructures(boolean val) {
         moveDataStructures = val;
-    }
-
-    /** @return Logger. */
-    public IgniteLogger logger() {
-        return log;
-    }
-
-    /**
-     * @param log Logger.
-     * @return Migration configuration.
-     */
-    public IgniteMigrationConfiguration logger(IgniteLogger log) {
-        this.log = log;
-
-        return this;
     }
 
     /** @return Shared cache selection and name mapping. */

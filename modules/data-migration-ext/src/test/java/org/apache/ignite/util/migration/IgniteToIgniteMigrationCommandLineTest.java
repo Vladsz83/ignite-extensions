@@ -32,6 +32,7 @@ import org.apache.ignite.util.migration.endpoint.ThickClientIgniteMigrationEndpo
 import org.junit.Test;
 import org.springframework.context.support.GenericApplicationContext;
 
+import static org.apache.ignite.util.migration.IgniteToIgniteMigrationCommandLine.configuration;
 import static org.apache.ignite.util.migration.IgniteToIgniteMigrationCommandLine.context;
 import static org.apache.ignite.util.migration.IgniteToIgniteMigrationCommandLine.parse;
 import static org.junit.Assert.assertThrows;
@@ -46,11 +47,13 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     /** Destination provided by the custom CLI endpoint test. */
     private static IgniteMigrationConsumer<?> commandLineDestination;
 
-    /** */
+    /** Checks that invalid options and conflicting connection settings are rejected before connecting. */
     @Test
     public void testInvalidOptions() {
-        assertThrows(IllegalArgumentException.class, () -> parse());
-        assertThrows(IllegalArgumentException.class, () -> parse("--src-client-node-config", "src.xml"));
+        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
+
+        assertThrows(IllegalArgumentException.class, () -> configuration(parse(), cfg));
+        assertThrows(IllegalArgumentException.class, () -> configuration(parse("--src-client-node-config", "src.xml"), cfg));
 
         invalid("batch-size must be positive", "--batch-size", "0");
         invalid("read-threads must be positive", "--read-threads", "0");
@@ -67,29 +70,32 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         invalid("Invalid DataStreamer setting", "--use-data-streamer", "--per-node-parallel-operations", "0");
         invalid("Invalid DataStreamer setting", "--use-data-streamer", "--per-thread-buffer-size", "0");
         invalid("Invalid DataStreamer setting", "--use-data-streamer", "--timeout", "-2");
+        invalid("Invalid DataStreamer setting", "--use-data-streamer", "--timeout", "0");
         invalid("Invalid DataStreamer setting", "--use-data-streamer", "--auto-flush-frequency", "-1");
-        invalid("exactly one source", "--src-thin", "127.0.0.1:10800");
-        invalid("exactly one destination", "--dest-thin", "127.0.0.1:10801");
+        invalid("Only one of", "--src-thin", "127.0.0.1:10800");
+        invalid("Only one of", "--dest-thin", "127.0.0.1:10801");
 
         for (String destOpt : List.of("--dest-thin", "--dest-thin-config")) {
             CLIArgumentParser opts = parse("--src-thin", "localhost", destOpt, "destination", "--use-data-streamer");
 
             assertEquals("DataStreamer requires '--dest-client-node-config'.",
-                assertThrows(IllegalArgumentException.class, () -> configuration(opts)).getMessage());
+                assertThrows(IllegalArgumentException.class, () -> configuration(opts, new IgniteMigrationConfiguration())).getMessage());
         }
     }
 
-    /** Help succeeds even with other, invalid connection parameters. */
+    /** Checks that help is available even when the other arguments are invalid. */
     @Test
     public void testHelp() {
         assertEquals(0, IgniteToIgniteMigrationCommandLine.run("--help"));
         assertEquals(0, IgniteToIgniteMigrationCommandLine.run("--src-thin", "invalid", "--help", "--unknown"));
     }
 
-    /** Valid options are parsed and applied to the configuration. */
+    /** Checks that only explicitly supplied options replace the migration defaults. */
     @Test
     public void testValidOptions() {
-        IgniteMigrationConfiguration cfg = configuration(parse(DEFAULT_CONNECTION_ARGS.toArray(String[]::new)));
+        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
+
+        configuration(parse(DEFAULT_CONNECTION_ARGS.toArray(String[]::new)), cfg);
 
         assertEquals(1, cfg.getCacheData().batchSize());
         assertEquals(1, cfg.getCacheData().readThreads());
@@ -98,11 +104,11 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         assertFalse(cfg.getCache().noCacheCreate());
         assertEquals(CacheDataMigrationConfiguration.DFLT_QUEUE_CAPACITY, cfg.getCacheData().queueCapacity());
 
-        cfg = configuration(parse(
+        configuration(parse(
             "--src-thin", "127.0.0.1:10800,127.0.0.1:10801", "--dest-thin-config", "dest-thin.xml",
             "--no-binary-metadata-create", "--skip-expire-time", "--skip-cdc-info", "--overwrite-data-structures",
             "--no-cache-create", "--skip-cache-config-enrichment", "--read-threads", "3"
-        ));
+        ), cfg);
 
         assertTrue(cfg.noBinaryMetadataCreate());
         assertTrue(cfg.getCacheData().skipExpireTime());
@@ -113,7 +119,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         assertEquals(3, cfg.getCacheData().readThreads());
     }
 
-    /** CLI flags override XML values when explicitly specified. */
+    /** Checks that CLI options override only the specified XML settings and preserve nested configuration objects. */
     @Test
     public void testXmlConfigurationWithCliOverride() throws Exception {
         CLIArgumentParser options = parse("--src-client-node-config", "src.xml",
@@ -127,12 +133,12 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
 
             CLIArgumentParser defaults = parse(DEFAULT_CONNECTION_ARGS.toArray(String[]::new));
 
-            assertFalse(IgniteToIgniteMigrationCommandLine.configuration(defaults, xmlCfg).moveDataStructures());
+            assertFalse(configuration(defaults, xmlCfg).cfg.moveDataStructures());
 
             Function<CacheConfiguration<?, ?>, CacheConfiguration<?, ?>> transformer = Function.identity();
             xmlCfg.getCache().setCacheConfigurationTransformer(transformer);
 
-            IgniteMigrationConfiguration cfg = IgniteToIgniteMigrationCommandLine.configuration(options, xmlCfg);
+            IgniteMigrationConfiguration cfg = configuration(options, xmlCfg).cfg;
 
             assertTrue(cfg.moveDataStructures());
             assertTrue(cfg.overwriteDataStructures());
@@ -152,7 +158,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         }
     }
 
-    /** CLI streamer options override XML settings while retaining its receiver and other settings. */
+    /** Checks that CLI overrides preserve the configured DataStreamer receiver and binary mode. */
     @Test
     public void testDataStreamerXmlAndCliSettings() throws Exception {
         startClusters();
@@ -173,7 +179,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
             s.perNodeBufferSize(33);
         });
 
-        IgniteToIgniteMigrationCommandLine.configuration(opts, cfg);
+        configuration(opts, cfg);
 
         try (IgniteDataStreamer<Object, Object> streamer = dest.dataStreamer("streamer-settings")) {
             cfg.getCacheData().dataStreamerConfiguration().accept(streamer);
@@ -268,18 +274,14 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         assertEquals("value", dest.cache("custom-destination").get(1));
     }
 
-    /** Applies the command line to the migration defaults. */
-    private static IgniteMigrationConfiguration configuration(CLIArgumentParser options) {
-        return IgniteToIgniteMigrationCommandLine.configuration(options, new IgniteMigrationConfiguration());
-    }
-
     /** */
     private static void invalid(String msg, String... args) {
         List<String> all = new ArrayList<>(DEFAULT_CONNECTION_ARGS);
 
         all.addAll(Arrays.asList(args));
 
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> configuration(parse(all.toArray(new String[0]))));
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class,
+            () -> configuration(parse(all.toArray(String[]::new)), new IgniteMigrationConfiguration()));
 
         assertTrue(err.getMessage(), err.getMessage().contains(msg));
     }
@@ -338,7 +340,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         }
 
         /** {@inheritDoc} */
-        @Override public <ENTITY> void accept(IgniteMigrationCategory category, ENTITY entity) {
+        @Override public <E> void accept(IgniteMigrationCategory category, E entity) {
             delegate.accept(category, entity);
         }
     }

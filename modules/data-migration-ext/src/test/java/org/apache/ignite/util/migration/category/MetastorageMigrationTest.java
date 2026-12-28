@@ -24,9 +24,7 @@ import java.util.Map;
 import java.util.Set;
 import org.apache.ignite.internal.processors.cluster.ClusterIdAndTag;
 import org.apache.ignite.util.migration.AbstractMigrationTest;
-import org.apache.ignite.util.migration.IgniteMigrationCategory;
 import org.apache.ignite.util.migration.IgniteMigrationConfiguration;
-import org.apache.ignite.util.migration.IgniteMigrationConsumer;
 import org.apache.ignite.util.migration.category.metastorage.MetastorageKeyFilter;
 import org.apache.ignite.util.migration.category.metastorage.MetastorageMigrationConfiguration;
 import org.apache.ignite.util.migration.category.metastorage.MetastorageTransferrer;
@@ -120,7 +118,7 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
             .read(CLUSTER_ID_TAG_KEY)).id());
     }
 
-    /** Wildcard selects portable source keys and views, subject to explicit exclusions. */
+    /** Checks that wildcard selection includes portable keys and views and respects explicit exclusions. */
     @Test
     public void testMetastorageWildcard() throws Exception {
         startClusters();
@@ -144,23 +142,7 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
 
         Set<String> transferred = new HashSet<>();
 
-        IgniteMigrationConsumer<Object> consumer = new IgniteMigrationConsumer<>() {
-            @Override public <ENTITY> void accept(IgniteMigrationCategory category, ENTITY entity) {
-                transferred.add((String)((Map.Entry<?, ?>)entity).getKey());
-            }
-
-            @Override public Object origin() {
-                return this;
-            }
-
-            @Override public void connect() {
-                // No-op.
-            }
-
-            @Override public void close() {
-                // No-op.
-            }
-        };
+        TestConsumer consumer = new TestConsumer(transferred, e -> transferred.add((String)((Map.Entry<?, ?>)e).getKey()));
 
         new MetastorageTransferrer(src, log, cfg).transfer(consumer);
         new SqlViewsTransferrer(src, log, cfg).transfer(consumer);

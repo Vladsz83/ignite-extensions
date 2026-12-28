@@ -114,8 +114,7 @@ public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest 
     @Test
     public void testThinClientXml() throws Exception {
         try (GenericApplicationContext ctx = context("migration/source-thin.xml")) {
-            ClientConfiguration cfg = thinConfiguration(IgniteToIgniteMigrationCommandLine.parse(
-                "--src-thin-config", "source.xml", "--dest-thin-config", "destination.xml"), AbstractMigrationTest.SRC, ctx);
+            ClientConfiguration cfg = thinConfiguration(null, AbstractMigrationTest.SRC, ctx);
 
             assertEquals("127.0.0.1:10800", cfg.getAddresses()[0]);
         }
@@ -125,50 +124,62 @@ public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest 
     @Test
     public void testInvalidThinClientXml() throws Exception {
         try (GenericApplicationContext ctx = context("migration/no-ignite.xml")) {
-            assertThrows(null, () -> thinConfiguration(IgniteToIgniteMigrationCommandLine.parse(
-                "--src-thin-config", "source.xml", "--dest-thin-config", "destination.xml"), AbstractMigrationTest.SRC, ctx),
+            assertThrows(null, () -> thinConfiguration(null, AbstractMigrationTest.SRC, ctx),
                 IllegalArgumentException.class,
                 "Expected exactly one ClientConfiguration bean for src thin-client configuration");
         }
 
         try (GenericApplicationContext ctx = context("migration/two-thin.xml")) {
-            assertThrows(null, () -> thinConfiguration(IgniteToIgniteMigrationCommandLine.parse(
-                "--src-thin-config", "source.xml", "--dest-thin-config", "destination.xml"), AbstractMigrationTest.DEST, ctx),
+            assertThrows(null, () -> thinConfiguration(null, AbstractMigrationTest.DEST, ctx),
                 IllegalArgumentException.class,
                 "Expected exactly one ClientConfiguration bean for dest thin-client configuration");
         }
     }
 
-    /** Migration rejects thick-client endpoints connected to the same cluster. */
+    /** Checks that migration rejects two client nodes connected to the same cluster. */
     @Test
     public void testSameCluster() throws Exception {
         startClusters();
 
-        assertThrows(log, () -> {
-            IgniteToIgniteMigration.start(
-                ThickClientIgniteMigrationEndpoint.create(getConfiguration(SRC + "-reader").setClientMode(true)),
-                ThickClientIgniteMigrationEndpoint.create(getConfiguration(SRC + "-writer").setClientMode(true)),
-                new IgniteMigrationConfiguration().logger(log));
+        assertThrows(
+            log,
+            () -> {
+                IgniteToIgniteMigration.start(
+                    ThickClientIgniteMigrationEndpoint.create(getConfiguration(SRC + "-reader").setClientMode(true)),
+                    ThickClientIgniteMigrationEndpoint.create(getConfiguration(SRC + "-writer").setClientMode(true)),
+                    new IgniteMigrationConfiguration(),
+                    log
+                );
 
-            return null;
-        }, IgniteException.class, "Source and destination must be different clusters.");
+                return null;
+            },
+            IgniteException.class,
+            "Source and destination must be different clusters."
+        );
 
         assertEquals(CLUSTER_NODES, src.cluster().nodes().size());
     }
 
-    /** Migration rejects mixed thick/thin endpoints connected to the same cluster. */
+    /** Checks that migration rejects a client node and a thin client connected to the same cluster. */
     @Test
     public void testSameClusterMixedClients() throws Exception {
         startClusters();
 
-        assertThrows(log, () -> {
-            IgniteToIgniteMigration.start(
-                ThickClientIgniteMigrationEndpoint.create(getConfiguration(SRC + "-reader").setClientMode(true)),
-                ThinClientIgniteMigrationEndpoint.create(new ClientConfiguration().setAddresses(thinAddress(SRC + "-0"))),
-                new IgniteMigrationConfiguration().logger(log));
+        assertThrows(
+            log,
+            () -> {
+                IgniteToIgniteMigration.start(
+                    ThickClientIgniteMigrationEndpoint.create(getConfiguration(SRC + "-reader").setClientMode(true)),
+                    ThinClientIgniteMigrationEndpoint.create(new ClientConfiguration().setAddresses(thinAddress(SRC + "-0"))),
+                    new IgniteMigrationConfiguration(),
+                    log
+                );
 
-            return null;
-        }, IgniteException.class, "Source and destination must be different clusters.");
+                return null;
+            },
+            IgniteException.class,
+            "Source and destination must be different clusters."
+        );
 
         assertEquals(CLUSTER_NODES, src.cluster().nodes().size());
     }

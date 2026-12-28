@@ -32,6 +32,7 @@ import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.processors.cache.IgniteInternalCache;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.util.migration.category.cache.configuration.CacheConfigurationMigrationEntity;
 import org.apache.ignite.util.migration.category.cache.configuration.CacheConfigurationsTransferrer;
 import org.apache.ignite.util.migration.category.cache.configuration.ThinClientCacheConfigurationsTransferrer;
@@ -45,6 +46,11 @@ import org.apache.ignite.util.migration.category.type.ThinClientBinaryMetadataTr
 import org.apache.ignite.util.migration.category.type.ThinClientTypeMappingsTransferrer;
 import org.apache.ignite.util.migration.category.type.TypeMappingsTransferrer;
 
+import static org.apache.ignite.internal.IgniteKernal.NL;
+import static org.apache.ignite.internal.IgniteKernal.SITE;
+import static org.apache.ignite.internal.IgniteVersionUtils.COPYRIGHT;
+import static org.apache.ignite.internal.IgniteVersionUtils.VER;
+
 /** Connects migration endpoints and runs the data category transferrers. */
 public class IgniteToIgniteMigration {
     /**
@@ -53,45 +59,28 @@ public class IgniteToIgniteMigration {
      * @param from Source endpoint.
      * @param to Destination endpoint.
      * @param mCfg Migration configuration.
+     * @param log Migration logger.
      */
-    public static void start(IgniteMigrationOrigin<?> from, IgniteMigrationConsumer<?> to, IgniteMigrationConfiguration mCfg) {
+    public static void start(
+        IgniteMigrationOrigin<?> from,
+        IgniteMigrationConsumer<?> to,
+        IgniteMigrationConfiguration mCfg,
+        IgniteLogger log
+    ) {
         long start = System.nanoTime();
-
-        IgniteLogger log = mCfg.logger();
-
-        if (log.isInfoEnabled())
-            log.info("Starting data migration [time=" + System.currentTimeMillis() + "].");
 
         mCfg.validate();
 
-        if (log.isInfoEnabled()) {
-            if (mCfg.noBinaryMetadataCreate())
-                log.info("Binary metadata transfer is disabled.");
-
-            if (mCfg.noMappingsCreate())
-                log.info("Type mapping transfer is disabled.");
-
-            if (mCfg.getCacheData().skipExpireTime())
-                log.info("Source entry expiration times will not be transferred.");
-
-            if (mCfg.getCacheData().skipCdcInfo())
-                log.info("Source entry conflict versions will not be transferred.");
-
-            if (!mCfg.moveDataStructures())
-                log.info("Data structure transfer is disabled.");
-        }
+        ackAsciiLogo(log, mCfg);
 
         try (from; to) {
-            from.connect();
-            to.connect();
-
-            Object src = from.origin();
-            Object dest = to.origin();
-
-            if (!(src instanceof IgniteEx || src instanceof IgniteClient))
-                throw new IgniteException("Migration source has to be an Ignite thick or thin client.");
+            Object src = connect(from);
 
             mCfg.getCacheData().validate(src instanceof IgniteEx);
+
+            to.connect();
+
+            Object dest = to.origin();
 
             // The migration DataStreamer path also uses IgniteEx cache context for binary and data-structure values.
             if (mCfg.getCacheData().useDataStreamer() && !(dest instanceof IgniteEx))
@@ -101,29 +90,66 @@ public class IgniteToIgniteMigration {
                 throw new IgniteException("Source and destination must be different clusters.");
 
             if (src instanceof IgniteEx src0)
-                runThickSrcPipeline(to, src0, mCfg);
+                runThickSrcPipeline(to, src0, mCfg, log);
             else
-                runThinSrcPipeline(to, (IgniteClient)src, mCfg);
+                runThinSrcPipeline(to, (IgniteClient)src, mCfg, log);
 
             if (log.isInfoEnabled())
                 log.info("Data migration completed [elapsedMs=" + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) + "].");
         }
     }
 
-    /** Runs the migration with a {@link Ignite} client connection. */
-    private static void runThickSrcPipeline(IgniteMigrationConsumer<?> to, IgniteEx src, IgniteMigrationConfiguration mCfg) {
-        IgniteLogger log = mCfg.logger();
+    /** Connects the source and checks its client type before opening the destination. */
+    private static Object connect(IgniteMigrationOrigin<?> from) {
+        from.connect();
 
-        if (!mCfg.noBinaryMetadataCreate() && supports(to, IgniteMigrationCategory.BINARY_METADATA, log))
+        Object src = from.origin();
+
+        if (!(src instanceof IgniteEx || src instanceof IgniteClient))
+            throw new IgniteException("Migration source has to be an Ignite thick or thin client.");
+
+        return src;
+    }
+
+    /** Prints the utility banner and logs the configured transfer settings. */
+    private static void ackAsciiLogo(IgniteLogger log, IgniteMigrationConfiguration cfg) {
+        U.quietAndInfo(log, NL + NL +
+            ">>>    __________  ________________   __________    __________  ________________" + NL +
+            ">>>   /  _/ ___/ |/ /  _/_  __/ __/  /_  __/ __ \\  /  _/ ___/ |/ /  _/_  __/ __/" + NL +
+            ">>>  _/ // (_ /    // /  / / / _/     / / / /_/ / _/ // (_ /    // /  / / / _/" + NL +
+            ">>> /___/\\___/_/|_/___/ /_/ /___/    /_/  \\____/ /___/\\___/_/|_/___/ /_/ /___/" + NL +
+            ">>>" + NL +
+            ">>> Apache Ignite Data Migration, ver. " + VER + NL +
+            ">>> " + COPYRIGHT + NL +
+            ">>> Ignite documentation: https://" + SITE + "/docs/" + NL);
+
+        if (log.isInfoEnabled()) {
+            log.info("Starting data migration [time=" + System.currentTimeMillis() + "].");
+            log.info("  ^-- Binary metadata transfer is " + (cfg.noBinaryMetadataCreate() ? "disabled" : "enabled"));
+            log.info("  ^-- Type mapping transfer is " + (cfg.noMappingsCreate() ? "disabled" : "enabled"));
+            log.info("  ^-- Expiration time transfer is " + (cfg.getCacheData().skipExpireTime() ? "disabled" : "enabled"));
+            log.info("  ^-- Conflict version transfer is " + (cfg.getCacheData().skipCdcInfo() ? "disabled" : "enabled"));
+            log.info("  ^-- Data structure transfer is " + (cfg.moveDataStructures() ? "enabled" : "disabled"));
+        }
+    }
+
+    /** Runs the migration with a {@link Ignite} client connection. */
+    private static void runThickSrcPipeline(
+        IgniteMigrationConsumer<?> to,
+        IgniteEx src,
+        IgniteMigrationConfiguration mCfg,
+        IgniteLogger log
+    ) {
+        if (!mCfg.noBinaryMetadataCreate() && supports(to, IgniteMigrationCategory.BINARY_METADATA, mCfg, log))
             new BinaryMetadataTransferrer(src, log).transfer(to);
 
-        if (!mCfg.noMappingsCreate() && supports(to, IgniteMigrationCategory.TYPE_MAPPING, log))
+        if (!mCfg.noMappingsCreate() && supports(to, IgniteMigrationCategory.TYPE_MAPPING, mCfg, log))
             new TypeMappingsTransferrer(src, log).transfer(to);
 
         CacheConfigurationsTransferrer cacheCfgTransferrer = new CacheConfigurationsTransferrer(src, mCfg.getCache(), log);
 
-        boolean cacheCfgSupported = supports(to, IgniteMigrationCategory.CACHE_CONFIGURATION, log);
-        boolean cacheEntrySupported = supports(to, IgniteMigrationCategory.CACHE_ENTRY, log);
+        boolean cacheCfgSupported = supports(to, IgniteMigrationCategory.CACHE_CONFIGURATION, mCfg, log);
+        boolean cacheEntrySupported = supports(to, IgniteMigrationCategory.CACHE_ENTRY, mCfg, log);
 
         if (cacheCfgSupported && !mCfg.getCache().noCacheCreate() && to.origin() instanceof IgniteClient) {
             log.warning("Thin destination supports only a subset of cache configuration properties. " +
@@ -169,7 +195,7 @@ public class IgniteToIgniteMigration {
         else if (mCfg.moveDataStructures() && !(to.origin() instanceof IgniteEx))
             log.warning("Data structures are not transferred because the destination is not a thick client node.");
 
-        boolean metastorageSupported = supports(to, IgniteMigrationCategory.METASTORAGE_ENTRY, log);
+        boolean metastorageSupported = supports(to, IgniteMigrationCategory.METASTORAGE_ENTRY, mCfg, log);
 
         if (metastorageSupported)
             new MetastorageTransferrer(src, log, mCfg.getMetastorage()).transfer(to);
@@ -218,9 +244,12 @@ public class IgniteToIgniteMigration {
     }
 
     /** Runs the categories that can operate with a thin source connection. */
-    private static void runThinSrcPipeline(IgniteMigrationConsumer<?> to, IgniteClient src, IgniteMigrationConfiguration mCfg) {
-        IgniteLogger log = mCfg.logger();
-
+    private static void runThinSrcPipeline(
+        IgniteMigrationConsumer<?> to,
+        IgniteClient src,
+        IgniteMigrationConfiguration mCfg,
+        IgniteLogger log
+    ) {
         log.warning("Thin-client mode transfers binary metadata known to the thin source and Java mappings whose " +
             "classes are available to the migration process. Unavailable mappings, distributed metastorage, SQL " +
             "views, dynamic cluster settings, SQL-created flags and data-structure state are not transferred. " +
@@ -231,8 +260,8 @@ public class IgniteToIgniteMigration {
 
         Set<Integer> transferredTypeIds = Collections.emptySet();
 
-        boolean skipBinaryMeta = mCfg.noBinaryMetadataCreate() || !supports(to, IgniteMigrationCategory.BINARY_METADATA, log);
-        boolean skipTypeMappings = mCfg.noMappingsCreate() || !supports(to, IgniteMigrationCategory.TYPE_MAPPING, log);
+        boolean skipBinaryMeta = mCfg.noBinaryMetadataCreate() || !supports(to, IgniteMigrationCategory.BINARY_METADATA, mCfg, log);
+        boolean skipTypeMappings = mCfg.noMappingsCreate() || !supports(to, IgniteMigrationCategory.TYPE_MAPPING, mCfg, log);
 
         if (!skipBinaryMeta) {
             ThinClientBinaryMetadataTransferrer binaryTransferrer = new ThinClientBinaryMetadataTransferrer(src, log);
@@ -245,8 +274,8 @@ public class IgniteToIgniteMigration {
         if (!skipTypeMappings)
             new ThinClientTypeMappingsTransferrer(src, log).transfer(to);
 
-        boolean cacheCfgSupported = supports(to, IgniteMigrationCategory.CACHE_CONFIGURATION, log);
-        boolean cacheEntrySupported = supports(to, IgniteMigrationCategory.CACHE_ENTRY, log);
+        boolean cacheCfgSupported = supports(to, IgniteMigrationCategory.CACHE_CONFIGURATION, mCfg, log);
+        boolean cacheEntrySupported = supports(to, IgniteMigrationCategory.CACHE_ENTRY, mCfg, log);
 
         if (cacheCfgSupported)
             cacheTransferrer.transfer(to);
@@ -262,11 +291,21 @@ public class IgniteToIgniteMigration {
     }
 
     /** Checks destination support and reports categories that will not be transferred. */
-    private static boolean supports(IgniteMigrationConsumer<?> dest, IgniteMigrationCategory category, IgniteLogger log) {
+    private static boolean supports(
+        IgniteMigrationConsumer<?> dest,
+        IgniteMigrationCategory category,
+        IgniteMigrationConfiguration cfg,
+        IgniteLogger log
+    ) {
         if (dest.supports(category))
             return true;
 
-        log.warning("Migration category is not supported by the destination and will be skipped [category=" + category + "].");
+        String type = cfg.getCacheData().useDataStreamer() ? "DataStreamer" :
+            dest.origin() instanceof IgniteEx ? "client node" :
+            dest.origin() instanceof IgniteClient ? "thin client" : "custom [type=" + U.getSimpleName(dest.getClass()) + ']';
+
+        log.warning("Migration category is not supported by the destination and will be skipped [category=" + category +
+            ", destinationType=" + type + "].");
 
         return false;
     }

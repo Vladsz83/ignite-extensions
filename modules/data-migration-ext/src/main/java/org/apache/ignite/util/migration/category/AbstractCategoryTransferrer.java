@@ -26,9 +26,9 @@ import org.apache.ignite.util.migration.IgniteMigrationConsumer;
  * Migration source, category metadata, and transfer logging for category transferrers.
  *
  * @param <SRC> Type of the connection used to read from the source cluster.
- * @param <ENTITY> Type of a single item transferred in this migration category.
+ * @param <E> Type of a single item transferred in this migration category.
  */
-public abstract class AbstractCategoryTransferrer<SRC, ENTITY> {
+public abstract class AbstractCategoryTransferrer<SRC, E> {
     /** Connected source. */
     protected final SRC origin;
 
@@ -36,7 +36,7 @@ public abstract class AbstractCategoryTransferrer<SRC, ENTITY> {
     private final IgniteMigrationCategory category;
 
     /** Data category class. */
-    private final Class<? super ENTITY> dataCls;
+    private final Class<? super E> dataCls;
 
     /** Logger. */
     protected final IgniteLogger log;
@@ -50,7 +50,7 @@ public abstract class AbstractCategoryTransferrer<SRC, ENTITY> {
     protected AbstractCategoryTransferrer(
         SRC src,
         IgniteMigrationCategory category,
-        Class<? super ENTITY> dataCls,
+        Class<? super E> dataCls,
         IgniteLogger log
     ) {
         this.origin = src;
@@ -84,7 +84,7 @@ public abstract class AbstractCategoryTransferrer<SRC, ENTITY> {
     protected abstract void doTransfer(IgniteMigrationConsumer<?> dest);
 
     /** Writes one entity directly to the destination. */
-    protected final void transferEntity(IgniteMigrationConsumer<?> dest, ENTITY entity) {
+    protected final void transferEntity(IgniteMigrationConsumer<?> dest, E entity) {
         if (entity == null)
             return;
 
@@ -101,12 +101,12 @@ public abstract class AbstractCategoryTransferrer<SRC, ENTITY> {
      * @param dest Migration destination.
      * @param entity Entity written to the destination.
      */
-    protected void onEntityAccepted(IgniteMigrationConsumer<?> dest, ENTITY entity) {
+    protected void onEntityAccepted(IgniteMigrationConsumer<?> dest, E entity) {
         // No-op.
     }
 
     /** Returns the category-specific description for an entity transfer log. */
-    protected String entityDescription(ENTITY entity) {
+    protected String entityDescription(E entity) {
         return dataCls.getSimpleName();
     }
 

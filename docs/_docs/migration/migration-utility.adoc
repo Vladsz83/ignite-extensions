@@ -165,7 +165,7 @@ but does not accept embedded newlines. The main options are:
 |`--per-node-buffer-size N` |Ignite default |DataStreamer per-node buffer size.
 |`--per-node-parallel-operations N` |Ignite default |DataStreamer parallel operations per node.
 |`--per-thread-buffer-size N` |Ignite default |DataStreamer per-thread buffer size.
-|`--timeout N` |Ignite default |DataStreamer timeout in milliseconds. `-1` for unlimited.
+|`--timeout N` |`-1` |DataStreamer timeout in milliseconds. Specify a positive value or `-1` for unlimited.
 |`--auto-flush-frequency N` |Ignite default |DataStreamer flush interval in milliseconds. `0` disables periodic flush.
 |`--cache-config-transformer CLASS` |Identity |Custom cache configuration `Function` or `BiFunction`.
 |`--cache-config-transformer-parameters k=v,...` |— |Parameters for the transformer's `configure(Map)` method.

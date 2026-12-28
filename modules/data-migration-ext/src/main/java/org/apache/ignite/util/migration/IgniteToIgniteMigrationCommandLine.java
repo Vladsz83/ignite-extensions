@@ -17,69 +17,37 @@
 
 package org.apache.ignite.util.migration;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Function;
-import java.util.function.ObjIntConsumer;
-import org.apache.ignite.IgniteDataStreamer;
 import org.apache.ignite.IgniteLogger;
-import org.apache.ignite.IgniteSystemProperties;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
-import org.apache.ignite.internal.commandline.argument.parser.CLIArgument;
+import org.apache.ignite.internal.commandline.CommandHandler;
 import org.apache.ignite.internal.commandline.argument.parser.CLIArgumentParser;
 import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.U;
-import org.apache.ignite.util.migration.category.cache.configuration.CacheMigrationConfiguration;
 import org.apache.ignite.util.migration.category.cache.data.CacheDataMigrationConfiguration;
 import org.apache.ignite.util.migration.endpoint.ThickClientIgniteMigrationEndpoint;
 import org.apache.ignite.util.migration.endpoint.ThinClientIgniteMigrationEndpoint;
 import org.jetbrains.annotations.Nullable;
-import org.springframework.beans.BeanWrapper;
-import org.springframework.beans.MethodInvocationException;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.context.support.GenericXmlApplicationContext;
 import org.springframework.core.io.UrlResource;
 
-import static java.util.stream.Collectors.joining;
-import static org.apache.ignite.internal.IgniteVersionUtils.COPYRIGHT;
-import static org.apache.ignite.internal.IgniteVersionUtils.VER;
-import static org.apache.ignite.internal.commandline.argument.parser.CLIArgument.CLIArgumentBuilder.optionalArgument;
-import static org.apache.ignite.internal.management.api.CommandUtils.asOptional;
+import static org.apache.ignite.internal.commandline.ArgumentParser.createArgumentParser;
+import static org.apache.ignite.internal.management.api.CommandUtils.fillArgument;
+import static org.apache.ignite.internal.management.api.CommandUtils.toFormattedFieldName;
 import static org.apache.ignite.startup.cmdline.CommandLineStartup.isHelp;
-import static org.springframework.beans.BeanUtils.getPropertyDescriptors;
-import static org.springframework.beans.PropertyAccessorFactory.forBeanPropertyAccess;
 import static org.springframework.util.Assert.isTrue;
 
 /** Command-line application entry point. */
 public class IgniteToIgniteMigrationCommandLine {
-    /** Streamer methods do not follow the JavaBeans setter convention. */
-    private static final Map<CLIArgument<Integer>, ObjIntConsumer<IgniteDataStreamer<?, ?>>> STREAMER_OPTIONS = new LinkedHashMap<>();
-
-    /** CLI arguments keyed by Spring property path, just like the migration XML. */
-    private static final Map<String, CLIArgument<?>> SETTINGS = new LinkedHashMap<>();
-
-    static {
-        registerSettings("", IgniteMigrationConfiguration.class);
-        registerSettings("cache.", CacheMigrationConfiguration.class);
-        registerSettings("cacheData.", CacheDataMigrationConfiguration.class);
-
-        STREAMER_OPTIONS.put(streamerArgument("per-node-buffer-size", 1), IgniteDataStreamer::perNodeBufferSize);
-        STREAMER_OPTIONS.put(streamerArgument("per-node-parallel-operations", 1), IgniteDataStreamer::perNodeParallelOperations);
-        STREAMER_OPTIONS.put(streamerArgument("per-thread-buffer-size", 1), IgniteDataStreamer::perThreadBufferSize);
-        STREAMER_OPTIONS.put(streamerArgument("timeout", -1), IgniteDataStreamer::timeout);
-        STREAMER_OPTIONS.put(streamerArgument("auto-flush-frequency", 0), IgniteDataStreamer::autoFlushFrequency);
-    }
-
     /** @param args Application arguments. */
     public static void main(String[] args) {
         // ignite.sh passes the migration arguments as a single string, one argument per line.
@@ -95,39 +63,44 @@ public class IgniteToIgniteMigrationCommandLine {
      */
     static int run(String... args) {
         if (Arrays.asList(args).contains("--help") || args.length == 1 && isHelp(args[0])) {
-            List<CLIArgument<?>> options = argumentDescriptors();
+            X.println("Specify one source and one destination. Command-line options override XML settings.",
+                "--help displays this message.");
 
-            X.println("Specify exactly one source and one destination connection option.",
-                "Omitted settings use the XML configuration or migration defaults.",
-                "--help displays this message.",
-                "Usage: " + options.stream().map(arg -> asOptional(arg.name(), arg.optional())).collect(joining(" ")));
-
-            for (CLIArgument<?> arg : options)
-                X.println("", arg.name() + ": " + arg.usage());
+            CommandHandler.printArguments("ignite-to-ignite.sh", IgniteMigrationArguments.class, X::println);
 
             return 0;
         }
 
         try {
-            CLIArgumentParser options = parse(args);
+            migrate(parse(args));
 
-            if (!IgniteSystemProperties.getBoolean(IgniteSystemProperties.IGNITE_QUIET))
-                X.println("Apache Ignite Data Migration, ver. " + VER, COPYRIGHT, "");
+            return 0;
+        }
+        catch (Exception e) {
+            X.error("Ignite to Ignite migration failed: " + e);
 
-            try (GenericApplicationContext cfgCtx = context(options.get("--config"));
-                 GenericApplicationContext srcCtx = connectionContext(options, "src");
-                 GenericApplicationContext destCtx = connectionContext(options, "dest")) {
+            return 1;
+        }
+    }
 
-                IgniteMigrationConfiguration cfg = configuration(options, cfgCtx == null ? new IgniteMigrationConfiguration() :
-                    bean(cfgCtx, IgniteMigrationConfiguration.class, "migration configuration"));
+    /** Opens both endpoint configurations and runs the migration while their Spring contexts are available. */
+    private static void migrate(CLIArgumentParser parser) throws Exception {
+        try (GenericApplicationContext cfgCtx = context(parser.get("--config"))) {
+            IgniteMigrationConfiguration cfg = cfgCtx == null ? new IgniteMigrationConfiguration() :
+                bean(cfgCtx, IgniteMigrationConfiguration.class, "migration configuration");
 
-                var srcCfg = options.get("--src-client-node-config") != null ? nodeConfiguration(srcCtx, "source") : null;
-                var destCfg = options.get("--dest-client-node-config") != null ? nodeConfiguration(destCtx, "destination") : null;
+            IgniteMigrationArguments opts = configuration(parser, cfg);
 
-                String destCls = options.get("--destination");
+            String srcPath = opts.srcClientNodeConfig != null ? opts.srcClientNodeConfig : opts.srcThinConfig;
+            String destPath = opts.destClientNodeConfig != null ? opts.destClientNodeConfig : opts.destThinConfig;
 
-                ClientConfiguration srcClientCfg = srcCfg == null ? thinConfiguration(options, "src", srcCtx) : null;
-                ClientConfiguration destClientCfg = destCfg == null && destCls == null ? thinConfiguration(options, "dest", destCtx) : null;
+            try (GenericApplicationContext srcCtx = context(srcPath); GenericApplicationContext destCtx = context(destPath)) {
+                IgniteConfiguration srcCfg = opts.srcClientNodeConfig != null ? nodeConfiguration(srcCtx, "source") : null;
+                IgniteConfiguration destCfg = opts.destClientNodeConfig != null ? nodeConfiguration(destCtx, "destination") : null;
+
+                ClientConfiguration srcClientCfg = srcCfg == null ? thinConfiguration(opts.srcThin, "src", srcCtx) : null;
+                ClientConfiguration destClientCfg = destCfg == null && opts.destination == null
+                    ? thinConfiguration(opts.destThin, "dest", destCtx) : null;
 
                 if (srcCfg != null)
                     U.initWorkDir(srcCfg);
@@ -144,140 +117,96 @@ public class IgniteToIgniteMigrationCommandLine {
                     ? U.initLogger(nodeCfg, "data-migration")
                     : U.initLogger(clientLog, "data-migration", UUID.randomUUID(), U.defaultWorkDirectory());
 
-                cfg.logger(log);
+                configureCacheConfigurationTransformer(opts, destCfg, log);
 
-                if (srcClientCfg != null)
-                    srcClientCfg.setLogger(log);
+                IgniteMigrationOrigin<?> src = igniteEndpoint("Source", srcCfg, srcClientCfg, log);
+                IgniteMigrationConsumer<?> dest = destinationEndpoint(opts.destination, destCfg, destClientCfg, log);
 
-                if (destClientCfg != null)
-                    destClientCfg.setLogger(log);
-
-                configureCacheConfigurationTransformer(options, cfg, destCfg);
-
-                IgniteMigrationOrigin<?> src = srcCfg != null
-                    ? ThickClientIgniteMigrationEndpoint.create(srcCfg)
-                    : ThinClientIgniteMigrationEndpoint.create(srcClientCfg);
-
-                IgniteMigrationConsumer<?> dest;
-
-                if (destCfg != null)
-                    dest = ThickClientIgniteMigrationEndpoint.create(destCfg);
-                else if (destCls != null)
-                    dest = (IgniteMigrationConsumer<?>)Class.forName(destCls).getDeclaredConstructor().newInstance();
-                else
-                    dest = ThinClientIgniteMigrationEndpoint.create(destClientCfg);
-
-                IgniteToIgniteMigration.start(src, dest, cfg);
+                IgniteToIgniteMigration.start(src, dest, cfg, log);
             }
-
-            return 0;
-        }
-        catch (Exception e) {
-            X.error("Ignite to Ignite migration failed: " + e);
-
-            return 1;
         }
     }
 
-    /** */
+    /** Creates an Ignite endpoint for either side of the migration. */
+    private static IgniteMigrationConsumer<?> igniteEndpoint(
+        String role,
+        IgniteConfiguration nodeCfg,
+        ClientConfiguration clientCfg,
+        IgniteLogger log
+    ) {
+        if (nodeCfg != null) {
+            if (log.isInfoEnabled())
+                log.info("  ^-- " + role + ": client node [name=" + nodeCfg.getIgniteInstanceName() + ']');
+
+            return ThickClientIgniteMigrationEndpoint.create(nodeCfg);
+        }
+
+        if (log.isInfoEnabled()) {
+            String addrs = clientCfg.getAddressesFinder() == null ? Arrays.toString(clientCfg.getAddresses()) : "address finder";
+
+            log.info("  ^-- " + role + ": thin client [addresses=" + addrs + ']');
+        }
+
+        return ThinClientIgniteMigrationEndpoint.create(clientCfg.setLogger(log));
+    }
+
+    /** Creates the destination client or a user-supplied consumer. */
+    private static IgniteMigrationConsumer<?> destinationEndpoint(
+        @Nullable String destCls,
+        IgniteConfiguration nodeCfg,
+        ClientConfiguration clientCfg,
+        IgniteLogger log
+    ) throws ReflectiveOperationException {
+        if (destCls == null)
+            return igniteEndpoint("Destination", nodeCfg, clientCfg, log);
+
+        if (log.isInfoEnabled())
+            log.info("  ^-- Destination: custom consumer [class=" + destCls + ']');
+
+        return (IgniteMigrationConsumer<?>)Class.forName(destCls).getDeclaredConstructor().newInstance();
+    }
+
+    /** Parses the arguments before the optional migration XML is loaded. */
     static CLIArgumentParser parse(String... args) {
-        CLIArgumentParser parser = new CLIArgumentParser(List.of(), argumentDescriptors(), null);
+        List<String> params = Arrays.asList(args);
 
-        parser.parse(Arrays.asList(args).listIterator());
+        isTrue(!params.contains(""), "Missing value for a command-line option.");
 
-        checkConnection(parser, "source", "src-client-node-config", "src-thin", "src-thin-config");
-        checkConnection(parser, "destination", "dest-client-node-config", "dest-thin", "dest-thin-config", "destination");
+        CLIArgumentParser parser = createArgumentParser(IgniteMigrationArguments.class, List.of(), null);
 
-        isTrue(parser.get("--cache-config-transformer-parameters") == null || parser.get("--cache-config-transformer") != null,
-            "Transformer parameters require '--cache-config-transformer'.");
+        parser.parse(params.listIterator());
 
         return parser;
     }
 
-    /** Returns the options shared by the parser and help output. */
-    private static List<CLIArgument<?>> argumentDescriptors() {
-        List<CLIArgument<?>> descriptors = new ArrayList<>();
+    /** Applies only the supplied command-line options to the defaults or the existing Spring bean. */
+    static IgniteMigrationArguments configuration(CLIArgumentParser parser, IgniteMigrationConfiguration cfg) {
+        IgniteMigrationArguments opts = fillArgument(
+            new IgniteMigrationArguments(cfg),
+            (fld, pos) -> parser.get(pos),
+            fld -> parser.get(toFormattedFieldName(fld))
+        );
 
-        for (String prefix : List.of("src", "dest")) {
-            descriptors.add(text(prefix + "-client-node-config", "IgniteConfiguration XML file"));
-            descriptors.add(text(prefix + "-thin", "host:port[,host:port,...]"));
-            descriptors.add(text(prefix + "-thin-config", "ClientConfiguration XML file"));
-        }
+        isTrue(opts.cacheConfigTransformerParameters == null || opts.cacheConfigTransformer != null,
+            "Transformer parameters require '--cache-config-transformer'.");
 
-        descriptors.add(text("destination", "Custom IgniteMigrationConsumer class name"));
-        descriptors.add(text("config", "IgniteMigrationConfiguration XML file"));
-        descriptors.add(text("cache-group-names", "group1,group2,..."));
-        descriptors.add(text("cache-config-transformer", "Cache configuration transformer class name"));
-        descriptors.add(text("cache-config-transformer-parameters", "key=value[,key=value,...]"));
-
-        descriptors.addAll(SETTINGS.values());
-        descriptors.add(option("allowOverwrite", boolean.class));
-        descriptors.addAll(STREAMER_OPTIONS.keySet());
-
-        return descriptors;
-    }
-
-    /** Non-empty string argument. */
-    private static CLIArgument<String> text(String name, String usage) {
-        return optionalArgument("--" + name, String.class).withUsage(usage)
-            .withValidator((arg, val) -> isTrue(!val.isEmpty(), "Missing value for '" + arg + "'.")).build();
-    }
-
-    /** Requires exactly one connection option. */
-    private static void checkConnection(CLIArgumentParser parser, String role, String... names) {
-        if (Arrays.stream(names).filter(name -> parser.get("--" + name) != null).count() != 1)
-            throw new IllegalArgumentException("Specify exactly one " + role + " connection option: " + Arrays.toString(names));
-    }
-
-    /** Applies explicit CLI settings over the defaults or the Spring bean. */
-    static IgniteMigrationConfiguration configuration(CLIArgumentParser options, IgniteMigrationConfiguration cfg) {
-        BeanWrapper bean = forBeanPropertyAccess(cfg);
-
-        try {
-            SETTINGS.forEach((path, arg) -> Optional.ofNullable(options.get(arg)).ifPresent(val -> bean.setPropertyValue(path, val)));
-        }
-        catch (MethodInvocationException e) {
-            throw new IllegalArgumentException(e.getMostSpecificCause());
-        }
-
-        String grps = options.get("--cache-group-names");
-
-        if (grps != null)
-            cfg.getCache().setCacheGroupNames(Arrays.asList(grps.split(",", -1)));
+        if (opts.cacheGroupNames != null)
+            cfg.getCache().setCacheGroupNames(Arrays.asList(opts.cacheGroupNames.split(",", -1)));
 
         CacheDataMigrationConfiguration data = cfg.getCacheData();
-        boolean overwrite = Boolean.TRUE.equals(options.get("--allow-overwrite"));
 
-        if (data.useDataStreamer()) {
-            isTrue(options.get("--dest-client-node-config") != null, "DataStreamer requires '--dest-client-node-config'.");
+        if (data.useDataStreamer())
+            isTrue(opts.destClientNodeConfig != null, "DataStreamer requires '--dest-client-node-config'.");
 
-            data.setDataStreamerConfiguration(data.dataStreamerConfiguration().andThen(s -> {
-                if (overwrite)
-                    s.allowOverwrite(true);
-
-                STREAMER_OPTIONS.forEach((arg, setter) ->
-                    Optional.ofNullable(options.<Integer>get(arg)).ifPresent(val -> setter.accept(s, val)));
-            }));
-        }
-        else if (overwrite || STREAMER_OPTIONS.keySet().stream().anyMatch(arg -> options.get(arg) != null))
-            throw new IllegalArgumentException("DataStreamer settings require '--use-data-streamer' or XML configuration.");
+        opts.streamer.applyTo(data);
 
         cfg.validate();
 
-        return cfg;
-    }
-
-    /** Loads a connection XML context, or returns {@code null} for direct-address/custom endpoints. */
-    private static @Nullable GenericApplicationContext connectionContext(CLIArgumentParser options, String prefix) throws Exception {
-        String path = options.get("--" + prefix + "-client-node-config");
-
-        return context(path != null ? path : options.get("--" + prefix + "-thin-config"));
+        return opts;
     }
 
     /** Creates a thin-client connection configuration from addresses or a Spring XML bean. */
-    static ClientConfiguration thinConfiguration(CLIArgumentParser options, String prefix, GenericApplicationContext ctx) {
-        String addrsStr = options.get("--" + prefix + "-thin");
-
+    static ClientConfiguration thinConfiguration(@Nullable String addrsStr, String prefix, GenericApplicationContext ctx) {
         if (addrsStr != null) {
             String[] addrs = Arrays.stream(addrsStr.split(",", -1)).map(String::trim).toArray(String[]::new);
 
@@ -304,11 +233,11 @@ public class IgniteToIgniteMigrationCommandLine {
     /** Configures a cache transformer Function or a destination-aware BiFunction. */
     @SuppressWarnings("unchecked")
     private static void configureCacheConfigurationTransformer(
-        CLIArgumentParser options,
-        IgniteMigrationConfiguration cfg,
-        IgniteConfiguration destCfg
+        IgniteMigrationArguments opts,
+        IgniteConfiguration destCfg,
+        IgniteLogger log
     ) throws Exception {
-        String cls = options.get("--cache-config-transformer");
+        String cls = opts.cacheConfigTransformer;
 
         if (cls == null)
             return;
@@ -317,7 +246,7 @@ public class IgniteToIgniteMigrationCommandLine {
 
         Map<String, String> params = new HashMap<>();
 
-        String transformerParams = options.get("--cache-config-transformer-parameters");
+        String transformerParams = opts.cacheConfigTransformerParameters;
 
         if (transformerParams != null) {
             for (String param : transformerParams.split(",", -1)) {
@@ -332,14 +261,14 @@ public class IgniteToIgniteMigrationCommandLine {
             transformer.getClass().getMethod("configure", Map.class).invoke(transformer, params);
 
         if (transformer instanceof Function fn)
-            cfg.getCache().setCacheConfigurationTransformer(fn);
+            opts.cfg.getCache().setCacheConfigurationTransformer(fn);
         else if (transformer instanceof BiFunction fn)
-            cfg.getCache().setCacheConfigurationTransformer(cacheCfg -> (CacheConfiguration<?, ?>)fn.apply(destCfg, cacheCfg));
+            opts.cfg.getCache().setCacheConfigurationTransformer(cacheCfg -> (CacheConfiguration<?, ?>)fn.apply(destCfg, cacheCfg));
         else
             throw new IllegalArgumentException("Cache transformer must implement Function or BiFunction.");
 
-        if (cfg.logger().isInfoEnabled())
-            cfg.logger().info("Configured cache configuration transformer [class=" + cls + ", parameters=" + params + "].");
+        if (log.isInfoEnabled())
+            log.info("Configured cache configuration transformer [class=" + cls + ", parameters=" + params + "].");
     }
 
     /** */
@@ -350,28 +279,5 @@ public class IgniteToIgniteMigrationCommandLine {
             throw new IllegalArgumentException("Expected exactly one " + type.getSimpleName() + " bean for " + role + '.');
 
         return beans.values().iterator().next();
-    }
-
-    /** Derives CLI options from writable migration properties. */
-    private static void registerSettings(String prefix, Class<?> cls) {
-        for (var prop : getPropertyDescriptors(cls)) {
-            Class<?> type = prop.getPropertyType();
-
-            if (prop.getWriteMethod() != null && (type == boolean.class || type == int.class))
-                SETTINGS.put(prefix + prop.getName(), option(prop.getName(), type));
-        }
-    }
-
-    /** Leaves omitted settings to XML or configuration defaults. */
-    private static CLIArgument<?> option(String prop, Class<?> type) {
-        String name = prop.replaceAll("[A-Z]", "-$0").toLowerCase(Locale.ROOT);
-
-        return optionalArgument("--" + name, type).withUsage(name.replace('-', ' ')).withDefault(p -> null).build();
-    }
-
-    /** Validates the lower bound before connecting to the destination. */
-    private static CLIArgument<Integer> streamerArgument(String name, int min) {
-        return optionalArgument("--" + name, int.class).withUsage("DataStreamer " + name.replace('-', ' '))
-            .withValidator((arg, val) -> isTrue(val >= min, "Invalid DataStreamer setting: '" + arg + "'.")).build();
     }
 }

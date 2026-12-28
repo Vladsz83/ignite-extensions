@@ -157,7 +157,7 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
         Object val = entry.value();
 
         if (val instanceof GridCacheCountDownLatchValue latch) {
-            var res = new GridCacheCountDownLatchValue(latch.initialCount(), latch.autoDelete(), gridStartTime);
+            GridCacheCountDownLatchValue res = new GridCacheCountDownLatchValue(latch.initialCount(), latch.autoDelete(), gridStartTime);
 
             res.set(latch.get());
 

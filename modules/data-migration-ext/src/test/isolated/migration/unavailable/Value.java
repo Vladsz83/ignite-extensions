@@ -17,13 +17,10 @@
 
 package migration.unavailable;
 
-/** Test value loaded separately from the destination server classpath. */
-public class Value {
-    /** Payload. */
-    private final String value;
-
-    /** @param value Payload. */
-    public Value(String value) {
-        this.value = value;
-    }
+/**
+ * Test value loaded separately from the destination server classpath.
+ *
+ * @param value Payload.
+ */
+public record Value(String value) {
 }

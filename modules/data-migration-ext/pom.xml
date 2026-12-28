@@ -115,6 +115,24 @@
             </testResource>
         </testResources>
         <plugins>
+            <!-- Only the source server or a dedicated class loader should see these test classes. -->
+            <plugin>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>compile-isolated-test-classes</id>
+                        <goals>
+                            <goal>testCompile</goal>
+                        </goals>
+                        <configuration>
+                            <compileSourceRoots>
+                                <compileSourceRoot>${project.basedir}/src/test/isolated</compileSourceRoot>
+                            </compileSourceRoots>
+                            <outputDirectory>${project.build.testOutputDirectory}/migration/isolated</outputDirectory>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <artifactId>maven-dependency-plugin</artifactId>
                 <executions>

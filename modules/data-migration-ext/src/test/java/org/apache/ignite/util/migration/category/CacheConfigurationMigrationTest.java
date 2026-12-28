@@ -55,9 +55,7 @@ import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.ListeningTestLogger;
 import org.apache.ignite.testframework.LogListener;
 import org.apache.ignite.util.migration.AbstractMigrationTest;
-import org.apache.ignite.util.migration.IgniteMigrationCategory;
 import org.apache.ignite.util.migration.IgniteMigrationConfiguration;
-import org.apache.ignite.util.migration.IgniteMigrationConsumer;
 import org.apache.ignite.util.migration.IgniteToIgniteMigration;
 import org.apache.ignite.util.migration.category.metastorage.MetastorageMigrationConfiguration;
 import org.apache.ignite.util.migration.category.metastorage.SqlViewsTransferrer;
@@ -123,7 +121,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         ListeningTestLogger testLog = new ListeningTestLogger(log, warning);
 
-        IgniteToIgniteMigration.start(sourceEndpoint(true), destinationEndpoint(destThick), cfg.logger(testLog));
+        IgniteToIgniteMigration.start(sourceEndpoint(true), destinationEndpoint(destThick), cfg, testLog);
 
         assertEquals(1, transformed.get());
         assertEquals(!destThick, warning.check());
@@ -769,7 +767,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
     /** Whether the cache descriptor was created from SQL DDL. */
     private static boolean sqlCreated(IgniteEx node, String cacheName) {
-        var descriptors = node.context().cache().cacheDescriptors().values();
+        Collection<DynamicCacheDescriptor> descriptors = node.context().cache().cacheDescriptors().values();
 
         return descriptors.stream()
             .filter(desc -> cacheName.equalsIgnoreCase(desc.cacheConfiguration().getName()))
@@ -795,7 +793,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         }
     }
 
-    /** Existing destination views are never overwritten by the normal view migration path. */
+    /** Checks that migration preserves an existing destination view and never writes its definition directly to metastorage. */
     @Test
     public void testExistingSqlView() throws Exception {
         Assume.assumeTrue(srcThick && destThick);
@@ -818,23 +816,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         metaCfg.setIncludedKeys(List.of("*"));
 
-        IgniteMigrationConsumer<IgniteEx> consumer = new IgniteMigrationConsumer<>() {
-            @Override public <ENTITY> void accept(IgniteMigrationCategory category, ENTITY entity) {
-                fail("SQL views must not be written directly to metastorage.");
-            }
-
-            @Override public IgniteEx origin() {
-                return dest;
-            }
-
-            @Override public void connect() {
-                // No-op.
-            }
-
-            @Override public void close() {
-                // No-op.
-            }
-        };
+        TestConsumer consumer = new TestConsumer(dest, e -> fail("SQL views must not be written directly to metastorage."));
 
         new SqlViewsTransferrer(src, log, metaCfg).transfer(consumer);
 

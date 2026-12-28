@@ -21,6 +21,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import org.apache.ignite.IgniteDataStreamer;
 import org.apache.ignite.IgniteException;
+import org.apache.ignite.internal.management.api.Argument;
 
 /** Cache data migration configuration. */
 public class CacheDataMigrationConfiguration {
@@ -37,30 +38,39 @@ public class CacheDataMigrationConfiguration {
     public static final int DFLT_WRITE_THREADS = 1;
 
     /** */
+    @Argument(optional = true, description = "Entries per batch (" + DFLT_BATCH_SIZE + " by default)")
     private int batchSize = DFLT_BATCH_SIZE;
 
-    /** Cache-data reader worker count. */
+    /** */
+    @Argument(optional = true, description = "Number of reader threads (" + DFLT_READ_THREADS + " by default)")
     private int readThreads = DFLT_READ_THREADS;
 
-    /** Cache-data writer worker count. */
+    /** */
+    @Argument(optional = true, description = "Number of writer threads (" + DFLT_WRITE_THREADS + " by default)")
     private int writeThreads = DFLT_WRITE_THREADS;
 
-    /** Number of queued batches, independent of the number of source partitions. */
+    /** */
+    @Argument(optional = true, description = "Maximum queued batches (" + DFLT_QUEUE_CAPACITY + " by default)")
     private int queueCapacity = DFLT_QUEUE_CAPACITY;
 
-    /** Source read limit. Zero means unlimited. */
-    private int readLimit;
+    /** */
+    @Argument(optional = true, description = "Read limit in entries per second (0 by default, unlimited)")
+    private int readLimitInSec;
 
-    /** Destination write limit. Zero means unlimited. */
-    private int writeLimit;
+    /** */
+    @Argument(optional = true, description = "Write limit in entries per second (0 by default, unlimited)")
+    private int writeLimitInSec;
 
-    /** Skip expiration flag. */
+    /** */
+    @Argument(optional = true, description = "Skip source expiration times")
     private boolean skipExpireTime;
 
-    /** Whether to skip source conflict versions used by CDC. */
+    /** */
+    @Argument(optional = true, description = "Skip source conflict versions")
     private boolean skipCdcInfo;
 
-    /** Flag to use DataStreamer to put into the destination. */
+    /** */
+    @Argument(optional = true, description = "Load data through IgniteDataStreamer on a destination client node")
     private boolean useDataStreamer;
 
     /** */
@@ -77,8 +87,8 @@ public class CacheDataMigrationConfiguration {
         readThreads = cfg.readThreads;
         writeThreads = cfg.writeThreads;
         queueCapacity = cfg.queueCapacity;
-        readLimit = cfg.readLimit;
-        writeLimit = cfg.writeLimit;
+        readLimitInSec = cfg.readLimitInSec;
+        writeLimitInSec = cfg.writeLimitInSec;
         skipExpireTime = cfg.skipExpireTime;
         skipCdcInfo = cfg.skipCdcInfo;
         useDataStreamer = cfg.useDataStreamer;
@@ -96,7 +106,7 @@ public class CacheDataMigrationConfiguration {
         positive(writeThreads, "write-threads");
         positive(queueCapacity, "queue-capacity");
 
-        if (readLimit < 0 || writeLimit < 0)
+        if (readLimitInSec < 0 || writeLimitInSec < 0)
             throw new IllegalArgumentException("Read and write rate limits must be non-negative.");
 
         if (sourceProvidesExpiry && useDataStreamer && !skipExpireTime) {
@@ -151,22 +161,22 @@ public class CacheDataMigrationConfiguration {
 
     /** @return Read entries per second, or zero. */
     public int readLimitInSec() {
-        return readLimit;
+        return readLimitInSec;
     }
 
     /** @param val Read rate in entries per second, or zero for unlimited. */
     public void setReadLimitInSec(int val) {
-        readLimit = val;
+        readLimitInSec = val;
     }
 
     /** @return Write entries per second, or zero. */
     public int writeLimitInSec() {
-        return writeLimit;
+        return writeLimitInSec;
     }
 
     /** @param val Write rate in entries per second, or zero for unlimited. */
     public void setWriteLimitInSec(int val) {
-        writeLimit = val;
+        writeLimitInSec = val;
     }
 
     /** @return Whether source expiry is ignored. */
