@@ -50,9 +50,11 @@ import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.context.support.GenericXmlApplicationContext;
 import org.springframework.core.io.UrlResource;
 
+import static java.util.stream.Collectors.joining;
 import static org.apache.ignite.internal.IgniteVersionUtils.COPYRIGHT;
 import static org.apache.ignite.internal.IgniteVersionUtils.VER;
 import static org.apache.ignite.internal.commandline.argument.parser.CLIArgument.CLIArgumentBuilder.optionalArgument;
+import static org.apache.ignite.internal.management.api.CommandUtils.asOptional;
 import static org.apache.ignite.startup.cmdline.CommandLineStartup.isHelp;
 import static org.springframework.beans.BeanUtils.getPropertyDescriptors;
 import static org.springframework.beans.PropertyAccessorFactory.forBeanPropertyAccess;
@@ -93,9 +95,15 @@ public class IgniteToIgniteMigrationCommandLine {
      */
     static int run(String... args) {
         if (Arrays.asList(args).contains("--help") || args.length == 1 && isHelp(args[0])) {
+            List<CLIArgument<?>> options = argumentDescriptors();
+
             X.println("Specify exactly one source and one destination connection option.",
-                "A null default means the option was not supplied; XML or migration defaults apply.",
-                "--help displays this message.", argumentParser().usage());
+                "Omitted settings use the XML configuration or migration defaults.",
+                "--help displays this message.",
+                "Usage: " + options.stream().map(arg -> asOptional(arg.name(), arg.optional())).collect(joining(" ")));
+
+            for (CLIArgument<?> arg : options)
+                X.println("", arg.name() + ": " + arg.usage());
 
             return 0;
         }
@@ -173,7 +181,7 @@ public class IgniteToIgniteMigrationCommandLine {
 
     /** */
     static CLIArgumentParser parse(String... args) {
-        CLIArgumentParser parser = argumentParser();
+        CLIArgumentParser parser = new CLIArgumentParser(List.of(), argumentDescriptors(), null);
 
         parser.parse(Arrays.asList(args).listIterator());
 
@@ -186,8 +194,8 @@ public class IgniteToIgniteMigrationCommandLine {
         return parser;
     }
 
-    /** Creates the parser used for both argument parsing and help. */
-    private static CLIArgumentParser argumentParser() {
+    /** Returns the options shared by the parser and help output. */
+    private static List<CLIArgument<?>> argumentDescriptors() {
         List<CLIArgument<?>> descriptors = new ArrayList<>();
 
         for (String prefix : List.of("src", "dest")) {
@@ -206,7 +214,7 @@ public class IgniteToIgniteMigrationCommandLine {
         descriptors.add(option("allowOverwrite", boolean.class));
         descriptors.addAll(STREAMER_OPTIONS.keySet());
 
-        return new CLIArgumentParser(List.of(), descriptors, null);
+        return descriptors;
     }
 
     /** Non-empty string argument. */
