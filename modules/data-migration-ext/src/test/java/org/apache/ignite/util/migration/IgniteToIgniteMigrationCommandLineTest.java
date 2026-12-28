@@ -60,7 +60,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         invalid("queue-capacity must be positive", "--queue-capacity", "0");
         invalid("Missing value", "--src-thin-config", "");
         invalid("Cache group names must not be empty", "--cache-group-names", "accounts,,reference");
-        invalid("Expected true or false", "--move-data-structures", "yes");
+        invalid("Unexpected argument", "--move-data-structures", "false");
         invalid("Transformer parameters require", "--cache-config-transformer-parameters", "backups=0");
         invalid("require '--use-data-streamer'", "--allow-overwrite");
         invalid("Invalid DataStreamer setting", "--use-data-streamer", "--per-node-buffer-size", "0");
@@ -101,16 +101,15 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         cfg = configuration(parse(
             "--src-thin", "127.0.0.1:10800,127.0.0.1:10801", "--dest-thin-config", "dest-thin.xml",
             "--no-binary-metadata-create", "--skip-expire-time", "--skip-cdc-info", "--overwrite-data-structures",
-            "--no-cache-create", "--skip-cache-config-enrichment", "--read-threads", "3", "--move-data-structures", "false"
+            "--no-cache-create", "--skip-cache-config-enrichment", "--read-threads", "3"
         ));
 
         assertTrue(cfg.noBinaryMetadataCreate());
-        assertFalse(cfg.moveDataStructures());
         assertTrue(cfg.getCacheData().skipExpireTime());
-        assertTrue(cfg.getCacheData().skipConflictVersion());
+        assertTrue(cfg.getCacheData().skipCdcInfo());
         assertTrue(cfg.overwriteDataStructures());
         assertTrue(cfg.getCache().noCacheCreate());
-        assertTrue(cfg.getCache().skipEnrichment());
+        assertTrue(cfg.getCache().skipCacheConfigEnrichment());
         assertEquals(3, cfg.getCacheData().readThreads());
     }
 
@@ -119,14 +118,16 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     public void testXmlConfigurationWithCliOverride() throws Exception {
         CLIArgumentParser options = parse("--src-client-node-config", "src.xml",
             "--dest-client-node-config", "dest.xml", "--config", "migration/migration-cfg.xml",
-            "--batch-size", "512", "--read-threads", "2", "--move-data-structures", "true");
+            "--batch-size", "512", "--read-threads", "2", "--move-data-structures");
 
         try (GenericApplicationContext ctx = context("migration/migration-cfg.xml")) {
             IgniteMigrationConfiguration xmlCfg = ctx.getBean(IgniteMigrationConfiguration.class);
 
-            xmlCfg.getCache().setSkipEnrichment(true);
             xmlCfg.setOverwriteDataStructures(true);
-            assertFalse(xmlCfg.moveDataStructures());
+
+            CLIArgumentParser defaults = parse(DEFAULT_CONNECTION_ARGS.toArray(String[]::new));
+
+            assertFalse(IgniteToIgniteMigrationCommandLine.configuration(defaults, xmlCfg).moveDataStructures());
 
             Function<CacheConfiguration<?, ?>, CacheConfiguration<?, ?>> transformer = Function.identity();
             xmlCfg.getCache().setCacheConfigurationTransformer(transformer);
@@ -135,9 +136,9 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
 
             assertTrue(cfg.moveDataStructures());
             assertTrue(cfg.overwriteDataStructures());
-            assertTrue(cfg.getCache().skipEnrichment());
+            assertTrue(cfg.getCache().skipCacheConfigEnrichment());
 
-            assertTrue(cfg.getCacheData().skipConflictVersion());
+            assertTrue(cfg.getCacheData().skipCdcInfo());
             assertEquals(512, cfg.getCacheData().batchSize());
             assertEquals(2, cfg.getCacheData().readThreads());
             assertEquals(8, cfg.getCacheData().writeThreads());

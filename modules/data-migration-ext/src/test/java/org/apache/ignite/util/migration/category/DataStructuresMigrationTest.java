@@ -56,7 +56,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
 
         IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
 
-        assertFalse(cfg.getCacheData().skipConflictVersion());
+        assertFalse(cfg.getCacheData().skipCdcInfo());
 
         migrate(true, true, cfg);
 
@@ -146,7 +146,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         cfg.getCache().setCreateCacheIfNotExists(true);
 
         // Conflict versions are unrelated to the data-structure validation.
-        cfg.getCacheData().setSkipConflictVersion(true);
+        cfg.getCacheData().setSkipCdcInfo(true);
 
         assertThrows(log, () -> {
             migrate(true, true, cfg);
@@ -277,7 +277,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
 
         IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
 
-        mCfg.getCacheData().setSkipConflictVersion(true);
+        mCfg.getCacheData().setSkipCdcInfo(true);
 
         mCfg.setMoveDataStructures(false);
 
@@ -297,7 +297,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         lock.lock();
 
         IgniteMigrationConfiguration lockCfg = new IgniteMigrationConfiguration();
-        lockCfg.getCacheData().setSkipConflictVersion(true);
+        lockCfg.getCacheData().setSkipCdcInfo(true);
 
         migrate(true, true, lockCfg);
 
@@ -336,7 +336,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
 
         IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
 
-        mCfg.getCacheData().setSkipConflictVersion(!streamer);
+        mCfg.getCacheData().setSkipCdcInfo(!streamer);
         mCfg.getCacheData().setSkipExpireTime(true);
         mCfg.getCacheData().setBatchSize(10);
         mCfg.getCacheData().setUseDataStreamer(streamer);

@@ -57,8 +57,8 @@ public class CacheDataMigrationConfiguration {
     /** Skip expiration flag. */
     private boolean skipExpireTime;
 
-    /** Skip conflict versions flag. */
-    private boolean skipConflictVer;
+    /** Whether to skip source conflict versions used by CDC. */
+    private boolean skipCdcInfo;
 
     /** Flag to use DataStreamer to put into the destination. */
     private boolean useDataStreamer;
@@ -80,7 +80,7 @@ public class CacheDataMigrationConfiguration {
         readLimit = cfg.readLimit;
         writeLimit = cfg.writeLimit;
         skipExpireTime = cfg.skipExpireTime;
-        skipConflictVer = cfg.skipConflictVer;
+        skipCdcInfo = cfg.skipCdcInfo;
         useDataStreamer = cfg.useDataStreamer;
         streamerCfg = cfg.streamerCfg;
     }
@@ -180,13 +180,13 @@ public class CacheDataMigrationConfiguration {
     }
 
     /** @return Whether source conflict versions are ignored. */
-    public boolean skipConflictVersion() {
-        return skipConflictVer;
+    public boolean skipCdcInfo() {
+        return skipCdcInfo;
     }
 
     /** @param val Whether source conflict versions are ignored. */
-    public void setSkipConflictVersion(boolean val) {
-        skipConflictVer = val;
+    public void setSkipCdcInfo(boolean val) {
+        skipCdcInfo = val;
     }
 
     /** @return Whether to load data using a data streamer. */

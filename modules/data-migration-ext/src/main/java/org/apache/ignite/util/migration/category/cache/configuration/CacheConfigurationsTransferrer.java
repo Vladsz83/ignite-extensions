@@ -72,7 +72,7 @@ public class CacheConfigurationsTransferrer extends AbstractCacheConfigurationsT
 
             CacheConfiguration<?, ?> cacheCfg;
 
-            if (mCfg != null && mCfg.skipEnrichment()) {
+            if (mCfg != null && mCfg.skipCacheConfigEnrichment()) {
                 cacheCfg = new CacheConfiguration<>(src.context().cache().splitter().split(desc).get1());
 
                 cacheCfg.setReadThrough(false);

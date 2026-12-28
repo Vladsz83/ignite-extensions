@@ -86,7 +86,7 @@ process and destination cluster. Migration fails if a configuration cannot be de
 
 Use `--skip-cache-config-enrichment` to transfer the basic configuration without separately serialized fields. Store,
 interceptor and eviction settings may be omitted; read-through, write-through and write-behind are disabled. The cache
-transformer receives this reduced configuration. In XML, set `cache.skipEnrichment` to `true`.
+transformer receives this reduced configuration. In XML, set `cache.skipCacheConfigEnrichment` to `true`.
 
 Use `--no-cache-create` to require existing destination caches. It takes precedence over `--create-cache-if-not-exists`.
 
@@ -125,12 +125,13 @@ For example, with `JavaLogger`, pass a Java logging configuration file to the la
 
 [source,shell]
 ----
-export CONTROL_JVM_OPTS="-Djava.util.logging.config.file=/path/to/migration-logging.properties"
+export JVM_OPTS="-Djava.util.logging.config.file=/path/to/migration-logging.properties"
 ----
 
 == Command-line options
 
-Use `bin/ignite-to-ignite.sh --help` for the complete usage summary. The main options are:
+Use `bin/ignite-to-ignite.sh --help` for the complete usage summary. The launcher accepts spaces in quoted arguments
+but does not accept embedded newlines. The main options are:
 
 [cols="30%,20%,50%",opts="header"]
 |===
@@ -147,7 +148,7 @@ Use `bin/ignite-to-ignite.sh --help` for the complete usage summary. The main op
 |`--no-cache-create` |`false` |Skips creation of destination caches.
 |`--skip-cache-config-enrichment` |`false` |Skip separately serialized cache configuration fields.
 |`--create-cache-if-not-exists` |`false` |Create missing destination caches.
-|`--move-data-structures true/false` |`true` |Whether to migrate data-structure state.
+|`--move-data-structures` |`true` |Enable data-structure migration when disabled in XML.
 |`--overwrite-data-structures` |`false` |Replace existing destination data structures with source state.
 |`--no-binary-metadata-create` |`false` |Skip binary metadata migration.
 |`--no-mappings-create` |`false` |Skip type-mapping registration.
@@ -181,8 +182,8 @@ before transferring non-empty caches. Synchronize server clocks when preserving 
 A thin source cannot read entry conflict versions or expiration times.
 
 DataStreamer cannot preserve these attributes or write through the cache store. With a thick source, use
-`--skip-cdc-info` and `--skip-expire-time` or the corresponding XML settings. The expiry setting is checked before
-migration, even if the source caches have no expiring entries.
+`--skip-cdc-info` and `--skip-expire-time` or set `cacheData.skipCdcInfo` and `cacheData.skipExpireTime` to `true` in XML.
+The expiry setting is checked before migration, even if the source caches have no expiring entries.
 
 [[thin-client-limitations]]
 == Thin-client limitations
@@ -215,7 +216,8 @@ may be skipped. Use `metastorage.filters` to exclude entries, including views; f
 
 == Data structures
 
-Thick-to-thick migration includes data structures by default. Use `--move-data-structures false` to skip them.
+Thick-to-thick migration includes data structures by default. To skip them, set `moveDataStructures` to `false` in XML.
+The `--move-data-structures` flag overrides that setting for a single run.
 `--cache-group-names` does not filter data structures. `--no-cache-create` prevents creation of their backing caches.
 
 Existing structures cause migration to fail unless `--overwrite-data-structures` is set. Overwriting clears existing

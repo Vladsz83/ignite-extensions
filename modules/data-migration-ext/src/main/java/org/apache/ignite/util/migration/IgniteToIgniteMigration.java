@@ -74,7 +74,7 @@ public class IgniteToIgniteMigration {
             if (mCfg.getCacheData().skipExpireTime())
                 log.info("Source entry expiration times will not be transferred.");
 
-            if (mCfg.getCacheData().skipConflictVersion())
+            if (mCfg.getCacheData().skipCdcInfo())
                 log.info("Source entry conflict versions will not be transferred.");
 
             if (!mCfg.moveDataStructures())
@@ -137,7 +137,7 @@ public class IgniteToIgniteMigration {
 
         List<CacheConfigurationMigrationEntity> preparedCaches = cacheCfgTransferrer.cachesConfigurations();
 
-        if (cacheEntrySupported && !preparedCaches.isEmpty() && !mCfg.getCacheData().skipConflictVersion()) {
+        if (cacheEntrySupported && !preparedCaches.isEmpty() && !mCfg.getCacheData().skipCdcInfo()) {
             List<CacheConfigurationMigrationEntity> nonEmptyCaches = new ArrayList<>();
 
             for (CacheConfigurationMigrationEntity cache : preparedCaches) {

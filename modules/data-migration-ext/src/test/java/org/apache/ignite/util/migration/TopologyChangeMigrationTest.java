@@ -200,7 +200,7 @@ public class TopologyChangeMigrationTest extends AbstractMigrationTest {
 
         cfg.getCacheData().setReadLimitInSec(limit);
         cfg.getCacheData().setWriteLimitInSec(limit);
-        cfg.getCacheData().setSkipConflictVersion(true);
+        cfg.getCacheData().setSkipCdcInfo(true);
         cfg.getCacheData().setSkipExpireTime(true);
         cfg.getCache().setCreateCacheIfNotExists(true);
 

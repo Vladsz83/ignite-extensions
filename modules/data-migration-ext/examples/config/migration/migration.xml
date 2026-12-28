@@ -30,6 +30,7 @@
         <!-- Cache creation policy -->
         <property name="cache.noCacheCreate" value="false"/>
         <property name="cache.createCacheIfNotExists" value="true"/>
+        <property name="cache.skipCacheConfigEnrichment" value="false"/>
 
         <!-- Data transfer -->
         <property name="cacheData.batchSize" value="256"/>
@@ -39,7 +40,7 @@
         <property name="cacheData.readLimitInSec" value="200"/>
         <property name="cacheData.writeLimitInSec" value="1000"/>
         <property name="cacheData.skipExpireTime" value="true"/>
-        <property name="cacheData.skipConflictVersion" value="true"/>
+        <property name="cacheData.skipCdcInfo" value="true"/>
         <property name="cacheData.useDataStreamer" value="true"/>
 
         <!-- Explicitly selected metastorage keys can overwrite values on the destination. -->

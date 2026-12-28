@@ -162,8 +162,8 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
 
-        cfg.getCache().setSkipEnrichment(true);
-        cfg.getCacheData().setSkipConflictVersion(true);
+        cfg.getCache().setSkipCacheConfigEnrichment(true);
+        cfg.getCacheData().setSkipCdcInfo(true);
 
         migrate(true, destThick, cfg);
 
@@ -206,7 +206,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
 
-        cfg.getCacheData().setSkipConflictVersion(true);
+        cfg.getCacheData().setSkipCdcInfo(true);
 
         Throwable err = GridTestUtils.assertThrows(
             log,
@@ -230,7 +230,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         assertNull(dest.cache("isolated-interceptor"));
 
-        cfg.getCache().setSkipEnrichment(true);
+        cfg.getCache().setSkipCacheConfigEnrichment(true);
 
         migrate(true, destThick, cfg);
 
@@ -465,7 +465,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
 
         mCfg.getCacheData().setSkipExpireTime(true);
-        mCfg.getCacheData().setSkipConflictVersion(true);
+        mCfg.getCacheData().setSkipCdcInfo(true);
 
         migrate(srcThick, destThick, mCfg);
 

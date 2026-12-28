@@ -38,14 +38,14 @@ public class CacheMigrationConfiguration {
     private boolean noCacheCreate;
 
     /** Whether cache configuration enrichment is skipped for a thick source. */
-    private boolean skipEnrichment;
+    private boolean skipCacheCfgEnrichment;
 
     /**
      * @return Whether to skip cache configuration enrichment for a thick source.
-     *     See {@link #setSkipEnrichment(boolean)}.
+     *     See {@link #setSkipCacheConfigEnrichment(boolean)}.
      */
-    public boolean skipEnrichment() {
-        return skipEnrichment;
+    public boolean skipCacheConfigEnrichment() {
+        return skipCacheCfgEnrichment;
     }
 
     /**
@@ -55,8 +55,8 @@ public class CacheMigrationConfiguration {
      *
      * @param val Whether to skip cache configuration enrichment.
      */
-    public void setSkipEnrichment(boolean val) {
-        skipEnrichment = val;
+    public void setSkipCacheConfigEnrichment(boolean val) {
+        skipCacheCfgEnrichment = val;
     }
 
     /** */

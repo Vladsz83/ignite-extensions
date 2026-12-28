@@ -262,7 +262,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
 
     /** @return Whether source conflict versions should be preserved. */
     protected boolean preserveConflictVersions() {
-        return !mCfg.skipConflictVersion();
+        return !mCfg.skipCdcInfo();
     }
 
     /** Reads assigned source scans into the bounded writer queue. */

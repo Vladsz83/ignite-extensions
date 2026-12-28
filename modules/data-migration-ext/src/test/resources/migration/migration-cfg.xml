@@ -34,6 +34,7 @@
 
         <property name="cache.createCacheIfNotExists" value="true"/>
         <property name="cache.noCacheCreate" value="true"/>
+        <property name="cache.skipCacheConfigEnrichment" value="true"/>
 
         <property name="cacheData.batchSize" value="256"/>
         <property name="cacheData.readThreads" value="4"/>
@@ -42,7 +43,7 @@
         <property name="cacheData.readLimitInSec" value="1000"/>
         <property name="cacheData.writeLimitInSec" value="2000"/>
         <property name="cacheData.skipExpireTime" value="true"/>
-        <property name="cacheData.skipConflictVersion" value="true"/>
+        <property name="cacheData.skipCdcInfo" value="true"/>
         <property name="cacheData.useDataStreamer" value="false"/>
 
         <property name="metastorage.includedKeys"><list><value>migration.key</value></list></property>

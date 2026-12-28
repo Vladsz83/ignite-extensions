@@ -17,7 +17,16 @@
 # limitations under the License.
 #
 
-export MAIN_CLASS="org.apache.ignite.util.migration.IgniteToIgniteMigrationCommandLine"
-IGNITE_HOME_TMP="${IGNITE_HOME:-$(cd "$(dirname "$0")/.." && pwd)}"
+MAIN_CLASS="org.apache.ignite.util.migration.IgniteToIgniteMigrationCommandLine"
 
-exec "${IGNITE_HOME_TMP}/bin/control.sh" "$@"
+# ignite.sh passes only the last positional argument (CONFIG) to Java. Pack all migration arguments into CONFIG.
+# The leading newline tells IgniteToIgniteMigrationCommandLine to unpack it. Each subsequent newline separates
+# arguments, preserving spaces in values. An embedded newline would split one argument into two.
+[[ "$*" != *$'\n'* ]] || { echo "Migration arguments cannot contain newlines." >&2; exit 1; }
+
+# With no arguments, -i prevents ignite.sh from passing config/default-config.xml to the migration utility.
+args=-i
+(( $# )) && printf -v args '\n%s' "$@"
+
+source "${IGNITE_HOME:-$(dirname "$0")/..}/bin/ignite.sh" "$args"
+exit "${ERRORCODE:-1}"

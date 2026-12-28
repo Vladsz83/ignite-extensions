@@ -25,7 +25,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -61,12 +60,6 @@ import static org.springframework.util.Assert.isTrue;
 
 /** Command-line application entry point. */
 public class IgniteToIgniteMigrationCommandLine {
-    /** Whether startup banner output is suppressed. */
-    private static final boolean QUIET = IgniteSystemProperties.getBoolean(IgniteSystemProperties.IGNITE_QUIET);
-
-    /** Boolean properties that take an explicit value instead of a flag. */
-    private static final Set<String> BOOLEAN_VALUE_FIELDS = Set.of("moveDataStructures");
-
     /** Streamer methods do not follow the JavaBeans setter convention. */
     private static final Map<CLIArgument<Integer>, ObjIntConsumer<IgniteDataStreamer<?, ?>>> STREAMER_OPTIONS = new LinkedHashMap<>();
 
@@ -87,6 +80,10 @@ public class IgniteToIgniteMigrationCommandLine {
 
     /** @param args Application arguments. */
     public static void main(String[] args) {
+        // ignite.sh passes the migration arguments as a single string, one argument per line.
+        if (args.length == 1 && args[0].startsWith("\n"))
+            args = args[0].substring(1).split("\n", -1);
+
         System.exit(run(args));
     }
 
@@ -106,7 +103,7 @@ public class IgniteToIgniteMigrationCommandLine {
         try {
             CLIArgumentParser options = parse(args);
 
-            if (!QUIET)
+            if (!IgniteSystemProperties.getBoolean(IgniteSystemProperties.IGNITE_QUIET))
                 X.println("Apache Ignite Data Migration, ver. " + VER, COPYRIGHT, "");
 
             try (GenericApplicationContext cfgCtx = context(options.get("--config"));
@@ -347,7 +344,7 @@ public class IgniteToIgniteMigrationCommandLine {
         return beans.values().iterator().next();
     }
 
-    /** Derives CLI options from writable migration properties, preserving legacy option names. */
+    /** Derives CLI options from writable migration properties. */
     private static void registerSettings(String prefix, Class<?> cls) {
         for (var prop : getPropertyDescriptors(cls)) {
             Class<?> type = prop.getPropertyType();
@@ -357,18 +354,9 @@ public class IgniteToIgniteMigrationCommandLine {
         }
     }
 
-    /** Preserve CLI aliases and leave omitted settings to XML or configuration defaults. */
+    /** Leaves omitted settings to XML or configuration defaults. */
     private static CLIArgument<?> option(String prop, Class<?> type) {
-        String name = switch (prop) {
-            case "skipConflictVersion" -> "skip-cdc-info";
-            case "skipEnrichment" -> "skip-cache-config-enrichment";
-            default -> prop.replaceAll("[A-Z]", "-$0").toLowerCase(Locale.ROOT);
-        };
-
-        if (BOOLEAN_VALUE_FIELDS.contains(prop)) {
-            return optionalArgument("--" + name, String.class).withUsage("true or false").withValidator((arg, val) ->
-                isTrue("true".equalsIgnoreCase(val) || "false".equalsIgnoreCase(val), "Expected true or false for " + arg)).build();
-        }
+        String name = prop.replaceAll("[A-Z]", "-$0").toLowerCase(Locale.ROOT);
 
         return optionalArgument("--" + name, type).withUsage(name.replace('-', ' ')).withDefault(p -> null).build();
     }

@@ -268,7 +268,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         migration.getCacheData().setReadThreads(4);
         migration.getCacheData().setWriteThreads(2);
         migration.getCacheData().setBatchSize(16);
-        migration.getCacheData().setSkipConflictVersion(true);
+        migration.getCacheData().setSkipCdcInfo(true);
 
         migrate(srcThick, destThick, migration);
 
@@ -370,7 +370,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         mCfg.getCacheData().setWriteThreads(1);
         mCfg.getCacheData().setReadLimitInSec(4);
         mCfg.getCacheData().setWriteLimitInSec(4);
-        mCfg.getCacheData().setSkipConflictVersion(true);
+        mCfg.getCacheData().setSkipCdcInfo(true);
 
         long start = System.nanoTime();
 
@@ -398,7 +398,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
 
-        mCfg.getCacheData().setSkipConflictVersion(true);
+        mCfg.getCacheData().setSkipCdcInfo(true);
         mCfg.getCacheData().setSkipExpireTime(true);
 
         migrate(srcThick, destThick, mCfg);
@@ -456,7 +456,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
 
-        mCfg.getCacheData().setSkipConflictVersion(true);
+        mCfg.getCacheData().setSkipCdcInfo(true);
 
         try {
             migrate(srcThick, destThick, mCfg);
@@ -503,7 +503,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         mCfg.getCacheData().setReadThreads(cacheCnt);
         mCfg.getCacheData().setWriteThreads(cacheCnt);
         mCfg.getCacheData().setBatchSize(3);
-        mCfg.getCacheData().setSkipConflictVersion(srcThick);
+        mCfg.getCacheData().setSkipCdcInfo(srcThick);
 
         migrate(srcThick, destThick, mCfg);
 
@@ -566,7 +566,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         mCfg.getCacheData().setSkipExpireTime(srcThick);
 
         if (srcThick)
-            mCfg.getCacheData().setSkipConflictVersion(true);
+            mCfg.getCacheData().setSkipCdcInfo(true);
 
         migrate(srcThick, destThick, mCfg);
 
@@ -635,7 +635,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         cfg.getCacheData().setUseDataStreamer(true);
         // DataStreamer cannot preserve expiry; thick sources require it to be explicitly skipped.
         cfg.getCacheData().setSkipExpireTime(true);
-        cfg.getCacheData().setSkipConflictVersion(true);
+        cfg.getCacheData().setSkipCdcInfo(true);
         cfg.getCacheData().setDataStreamerConfiguration(streamer -> streamer.allowOverwrite(true));
 
         migrate(srcThick, true, cfg);
@@ -731,7 +731,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
 
         cfg.getCacheData().setUseDataStreamer(true);
-        cfg.getCacheData().setSkipConflictVersion(true);
+        cfg.getCacheData().setSkipCdcInfo(true);
 
         GridTestUtils.assertThrows(
             log,
