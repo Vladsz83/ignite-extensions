@@ -141,7 +141,7 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
 
             dataCfg.setDataStreamerConfiguration(mCfg.dataStreamerConfiguration().andThen(streamer -> {
                 if (!streamer.allowOverwrite()) {
-                    throw new IgniteException("Overwriting data structures with DataStreamer requires '--allow-overwrite' " +
+                    throw new IgniteException("Overwriting data structures with DataStreamer requires '--streamer-allow-overwrite' " +
                         "or an overwrite-capable receiver.");
                 }
             }));

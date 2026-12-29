@@ -42,14 +42,14 @@ public class CacheMigrationConfiguration {
 
     /** */
     @Argument(optional = true, description = "Skip separately serialized cache configuration fields")
-    private boolean skipCacheConfigEnrichment;
+    private boolean skipEnrichment;
 
     /**
      * @return Whether to skip cache configuration enrichment for a thick source.
      *     See {@link #setSkipCacheConfigEnrichment(boolean)}.
      */
     public boolean skipCacheConfigEnrichment() {
-        return skipCacheConfigEnrichment;
+        return skipEnrichment;
     }
 
     /**
@@ -60,7 +60,7 @@ public class CacheMigrationConfiguration {
      * @param val Whether to skip cache configuration enrichment.
      */
     public void setSkipCacheConfigEnrichment(boolean val) {
-        skipCacheConfigEnrichment = val;
+        skipEnrichment = val;
     }
 
     /** */

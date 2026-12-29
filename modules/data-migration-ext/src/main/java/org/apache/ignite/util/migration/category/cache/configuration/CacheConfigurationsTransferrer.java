@@ -91,7 +91,7 @@ public class CacheConfigurationsTransferrer extends AbstractCacheConfigurationsT
                 catch (IgniteException e) {
                     throw new IgniteException("Failed to restore cache configuration [cache='" + desc.cacheName() +
                         "']. Check that cache configuration classes and dependencies are on the migration classpath, " +
-                        "or use '--skip-cache-config-enrichment' to skip separately serialized fields.", e);
+                        "or use '--cache-cfg-skip-enrichment' to skip separately serialized fields.", e);
                 }
             }
 

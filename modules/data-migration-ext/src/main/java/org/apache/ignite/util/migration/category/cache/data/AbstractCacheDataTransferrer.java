@@ -434,7 +434,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         if (mCfg.useDataStreamer()) {
             if (preserveConflictVersions() && entryBatch.hasVersions || !mCfg.skipExpireTime() && entryBatch.hasExpireTime) {
                 throw new IgniteException("DataStreamer cannot preserve cache entry metadata. " +
-                    "Use '--skip-cdc-info' and '--skip-expire-time', or disable DataStreamer.");
+                    "Use '--cache-data-skip-cdc-info' and '--cache-data-skip-expire-time', or disable DataStreamer.");
             }
 
             IgniteDataStreamer<Object, Object> streamer = streamer(dest, entryBatch.cacheName);
@@ -448,7 +448,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         if (keepVer && !destCache.context().conflictNeedResolve()) {
             throw new IgniteException("Conflict resolution must be configured on the destination servers " +
                 "and client node to preserve conflict versions [cache='" + entryBatch.cacheName + "']. " +
-                "Use '--skip-cdc-info' to ignore source versions.");
+                "Use '--cache-data-skip-cdc-info' to ignore source versions.");
         }
 
         if (keepVer || !mCfg.skipExpireTime() && entryBatch.hasExpireTime) {

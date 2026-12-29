@@ -111,7 +111,7 @@ public class CacheDataMigrationConfiguration {
 
         if (sourceProvidesExpiry && useDataStreamer && !skipExpireTime) {
             throw new IgniteException("DataStreamer cannot preserve source expiration times. " +
-                "Use '--skip-expire-time' or disable DataStreamer.");
+                "Use '--cache-data-skip-expire-time' or disable DataStreamer.");
         }
     }
 
@@ -222,6 +222,6 @@ public class CacheDataMigrationConfiguration {
     /** */
     private static void positive(int val, String name) {
         if (val <= 0)
-            throw new IllegalArgumentException(name + " must be positive.");
+            throw new IllegalArgumentException("--cache-data-" + name + " must be positive.");
     }
 }

@@ -173,7 +173,7 @@ public class IgniteToIgniteMigration {
 
             if (!nonEmptyCaches.isEmpty() && mCfg.getCacheData().useDataStreamer()) {
                 throw new IgniteException("DataStreamer cannot preserve cache entry conflict versions. " +
-                    "Use '--skip-cdc-info' or disable DataStreamer.");
+                    "Use '--cache-data-skip-cdc-info' or disable DataStreamer.");
             }
 
             if (to.origin() instanceof IgniteEx dest)
@@ -239,7 +239,7 @@ public class IgniteToIgniteMigration {
 
         if (!missing.isEmpty()) {
             throw new IgniteException("Conflict resolution must be configured on the destination servers and client node " +
-                "to preserve conflict versions [caches=" + missing + "]. Use '--skip-cdc-info' to ignore source versions.");
+                "to preserve conflict versions [caches=" + missing + "]. Use '--cache-data-skip-cdc-info' to ignore source versions.");
         }
     }
 
