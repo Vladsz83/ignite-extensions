@@ -65,7 +65,7 @@ public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest 
         assertEquals(0, IgniteToIgniteMigrationCommandLine.run(
             "--src-client-node-config", "migration/source.xml",
             "--dest-client-node-config", "migration/no-p2p.xml",
-            "--skip-cdc-info"));
+            "--cache-data-skip-cdc-info"));
 
         assertNotNull(dest.binary().type("migration.NoP2pType"));
         assertEquals(42, (int)dest.cache("binary-no-p2p").<Integer, org.apache.ignite.binary.BinaryObject>withKeepBinary()

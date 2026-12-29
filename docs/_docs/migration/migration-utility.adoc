@@ -46,7 +46,7 @@ or install the extension JAR on its servers.
 bin/ignite-to-ignite.sh \
   --src-client-node-config examples/config/migration/source.xml \
   --dest-client-node-config examples/config/migration/destination.xml \
-  --skip-cdc-info --skip-expire-time
+  --cache-data-skip-cdc-info --cache-data-skip-expire-time
 ----
 
 This example skips conflict versions and expiration times. See <<entry-metadata>> to preserve them.
@@ -69,7 +69,9 @@ the source and destination may use different connection types.
 
 Use `--config examples/config/migration/migration.xml` to load the example migration settings.
 
-CLI settings override corresponding XML settings, including DataStreamer options.
+Only options supplied on the command line override XML settings. For example, `--cache-data-batch-size 512` overrides
+`cacheData.batchSize`, and `--move-data-structures` enables `moveDataStructures` for this run.
+DataStreamer options start with `--streamer-`, for example `--streamer-timeout 5000`.
 
 The example enables DataStreamer and skips conflict versions and expiration times. DataStreamer requires a thick
 destination. For a thin destination, set `cacheData.useDataStreamer` to `false`.
@@ -79,16 +81,17 @@ destination. For a thin destination, set `cacheData.useDataStreamer` to `false`.
 All user caches are selected by default. Use `--cache-group-names a,b` to select cache groups or ungrouped caches by name.
 
 Destination caches are created by default. If a cache already exists, migration fails unless you specify
-`--create-cache-if-not-exists`. This option creates missing caches without changing existing configurations.
+`--cache-cfg-create-cache-if-not-exists`. This option creates missing caches without changing existing configurations.
 
 For a thick source, classes used by cache configurations and their dependencies must be available to the migration
 process and destination cluster. Migration fails if a configuration cannot be deserialized.
 
-Use `--skip-cache-config-enrichment` to transfer the basic configuration without separately serialized fields. Store,
-interceptor and eviction settings may be omitted; read-through, write-through and write-behind are disabled. The cache
-transformer receives this reduced configuration. In XML, set `cache.skipCacheConfigEnrichment` to `true`.
+Use `--cache-cfg-skip-enrichment` to transfer the basic configuration without separately serialized fields.
+Store, interceptor and eviction settings may be omitted; read-through, write-through and write-behind are disabled.
+The cache transformer receives this reduced configuration. In XML, set `cache.skipCacheConfigEnrichment` to `true`.
 
-Use `--no-cache-create` to require existing destination caches. It takes precedence over `--create-cache-if-not-exists`.
+Use `--cache-cfg-no-cache-create` to require existing destination caches.
+It takes precedence over `--cache-cfg-create-cache-if-not-exists`.
 
 Migration does not delete destination entries absent from the source.
 
@@ -145,28 +148,28 @@ but does not accept embedded newlines. The main options are:
 |`--destination CLASS` |— |Custom public no-argument class implementing `IgniteMigrationConsumer`.
 |`--config FILE` |— |Spring XML migration settings.
 |`--cache-group-names a,b` |All user caches |Select cache groups or caches.
-|`--no-cache-create` |`false` |Skips creation of destination caches.
-|`--skip-cache-config-enrichment` |`false` |Skip separately serialized cache configuration fields.
-|`--create-cache-if-not-exists` |`false` |Create missing destination caches.
+|`--cache-cfg-no-cache-create` |`false` |Skip creation of destination caches.
+|`--cache-cfg-skip-enrichment` |`false` |Skip separately serialized cache configuration fields.
+|`--cache-cfg-create-cache-if-not-exists` |`false` |Create missing destination caches.
 |`--move-data-structures` |`true` |Enable data-structure migration when disabled in XML.
 |`--overwrite-data-structures` |`false` |Replace existing destination data structures with source state.
 |`--no-binary-metadata-create` |`false` |Skip binary metadata migration.
 |`--no-mappings-create` |`false` |Skip type-mapping registration.
-|`--skip-cdc-info` |`false` |Skip source conflict versions.
-|`--skip-expire-time` |`false` |Skip source expiration times.
-|`--batch-size N` |`1` |Entries per cache-data batch.
-|`--read-threads N` |`1` |Cache-data reader threads.
-|`--write-threads N` |`1` |Cache-data writer threads.
-|`--queue-capacity N` |`64` |Maximum queued batches.
-|`--read-limit-in-sec N` |`0` |Global read limit in entries per second. `0` is unlimited.
-|`--write-limit-in-sec N` |`0` |Global write limit in entries per second. `0` is unlimited.
-|`--use-data-streamer` |`false` |Use `IgniteDataStreamer` with a thick destination.
-|`--allow-overwrite` |Off |Enable DataStreamer overwrite behavior.
-|`--per-node-buffer-size N` |Ignite default |DataStreamer per-node buffer size.
-|`--per-node-parallel-operations N` |Ignite default |DataStreamer parallel operations per node.
-|`--per-thread-buffer-size N` |Ignite default |DataStreamer per-thread buffer size.
-|`--timeout N` |`-1` |DataStreamer timeout in milliseconds. Specify a positive value or `-1` for unlimited.
-|`--auto-flush-frequency N` |Ignite default |DataStreamer flush interval in milliseconds. `0` disables periodic flush.
+|`--cache-data-skip-cdc-info` |`false` |Skip source conflict versions.
+|`--cache-data-skip-expire-time` |`false` |Skip source expiration times.
+|`--cache-data-batch-size N` |`1` |Entries per cache-data batch.
+|`--cache-data-read-threads N` |`1` |Cache-data reader threads.
+|`--cache-data-write-threads N` |`1` |Cache-data writer threads.
+|`--cache-data-queue-capacity N` |`64` |Maximum queued batches.
+|`--cache-data-read-limit-in-sec N` |`0` |Global read limit in entries per second. `0` is unlimited.
+|`--cache-data-write-limit-in-sec N` |`0` |Global write limit in entries per second. `0` is unlimited.
+|`--cache-data-use-data-streamer` |`false` |Use `IgniteDataStreamer` with a thick destination.
+|`--streamer-allow-overwrite` |Off |Enable DataStreamer overwrite behavior.
+|`--streamer-per-node-buffer-size N` |Ignite default |DataStreamer per-node buffer size.
+|`--streamer-per-node-parallel-operations N` |Ignite default |DataStreamer parallel operations per node.
+|`--streamer-per-thread-buffer-size N` |Ignite default |DataStreamer per-thread buffer size.
+|`--streamer-timeout N` |`-1` |DataStreamer timeout in milliseconds. Specify a positive value or `-1` for unlimited.
+|`--streamer-auto-flush-frequency N` |Ignite default |DataStreamer flush interval in milliseconds. `0` disables periodic flush.
 |`--cache-config-transformer CLASS` |Identity |Custom cache configuration `Function` or `BiFunction`.
 |`--cache-config-transformer-parameters k=v,...` |— |Parameters for the transformer's `configure(Map)` method.
 |`--help` |— |Print usage and exit.
@@ -182,7 +185,8 @@ before transferring non-empty caches. Synchronize server clocks when preserving 
 A thin source cannot read entry conflict versions or expiration times.
 
 DataStreamer cannot preserve these attributes or write through the cache store. With a thick source, use
-`--skip-cdc-info` and `--skip-expire-time` or set `cacheData.skipCdcInfo` and `cacheData.skipExpireTime` to `true` in XML.
+`--cache-data-skip-cdc-info` and `--cache-data-skip-expire-time` or set `cacheData.skipCdcInfo` and
+`cacheData.skipExpireTime` to `true` in XML.
 The expiry setting is checked before migration, even if the source caches have no expiring entries.
 
 [[thin-client-limitations]]
@@ -218,10 +222,10 @@ may be skipped. Use `metastorage.filters` to exclude entries, including views; f
 
 Thick-to-thick migration includes data structures by default. To skip them, set `moveDataStructures` to `false` in XML.
 The `--move-data-structures` flag overrides that setting for a single run.
-`--cache-group-names` does not filter data structures. `--no-cache-create` prevents creation of their backing caches.
+`--cache-group-names` does not filter data structures. `--cache-cfg-no-cache-create` prevents creation of their backing caches.
 
 Existing structures cause migration to fail unless `--overwrite-data-structures` is set. Overwriting clears existing
-sets and queues before loading them. With DataStreamer, overwriting also requires `--allow-overwrite` or a suitable receiver.
+sets and queues before loading them. With DataStreamer, overwriting also requires `--streamer-allow-overwrite` or a suitable receiver.
 Data structures receive destination-side versions.
 
 == Limitations
