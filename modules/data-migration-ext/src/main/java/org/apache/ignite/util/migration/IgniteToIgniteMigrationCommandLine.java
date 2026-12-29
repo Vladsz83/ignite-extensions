@@ -179,7 +179,7 @@ public class IgniteToIgniteMigrationCommandLine {
 
     /** Applies only the supplied command-line options to the defaults or the existing Spring bean. */
     static void applyArguments(CLIArgumentParser parser, IgniteMigrationConfiguration cfg) {
-        fillArgument(cfg, (fld, pos) -> parser.get(pos), (fld, name) -> parser.get(name));
+        fillArgument(cfg, (fld, pos) -> parser.get(pos), (fld, name) -> parser.getProvided(name));
 
         isTrue(cfg.cacheConfigTransformerParameters == null || cfg.cacheConfigTransformer != null,
             "Transformer parameters require '--cache-config-transformer'.");
