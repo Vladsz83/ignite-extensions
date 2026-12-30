@@ -19,8 +19,10 @@ package org.apache.ignite.util.migration.category;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import org.apache.ignite.Ignition;
 import org.apache.ignite.binary.BinaryObject;
+import org.apache.ignite.binary.BinaryType;
 import org.apache.ignite.client.ClientCacheConfiguration;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.configuration.ClientConfiguration;
@@ -31,6 +33,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
+import static org.apache.ignite.internal.MarshallerPlatformIds.JAVA_ID;
 import static org.apache.ignite.testframework.GridTestUtils.cartesianProduct;
 
 /** Binary cache data and metadata migration across all endpoint combinations. */
@@ -67,14 +70,46 @@ public class TypesMigrationTest extends AbstractMigrationTest {
         return true;
     }
 
+    /** Tests that migration registers the binary type and Java class mapping before the first destination read. */
+    @Test
+    public void testTypeMigration() throws Exception {
+        startClusters(1, 1);
+
+        src.createCache(smallCache(KNOWN_CACHE)).put(1, KNOWN_DATA);
+
+        String clsName = CustomData.class.getName();
+        BinaryType srcType = src.binary().type(clsName);
+
+        assertNotNull(srcType);
+
+        int typeId = srcType.typeId();
+
+        assertEquals(clsName, src.context().marshallerContext().resolveClassName(JAVA_ID, typeId));
+        assertNull(dest.binary().type(typeId));
+        assertNull(dest.context().marshallerContext().resolveClassName(JAVA_ID, typeId));
+
+        migrate(srcThick, destinationEndpoint(destThick), new IgniteMigrationConfiguration());
+
+        BinaryType destType = dest.binary().type(typeId);
+
+        assertNotNull(destType);
+        assertEquals(srcType.typeName(), destType.typeName());
+        assertEquals(Set.copyOf(srcType.fieldNames()), Set.copyOf(destType.fieldNames()));
+
+        for (String field : srcType.fieldNames())
+            assertEquals(srcType.fieldTypeName(field), destType.fieldTypeName(field));
+
+        assertEquals(clsName, dest.context().marshallerContext().resolveClassName(JAVA_ID, typeId));
+    }
+
     /** Tests that cache data is copied when binary metadata and type mapping registration are disabled. */
     @Test
     public void testWithDisabledTypesMigration() throws Exception {
-        startClusters();
+        startClusters(1, 1);
 
         src.createCache(smallCache("skip-metadata")).put(1, new CustomData("payload", 1, "city"));
 
-        migrate(srcThick, destThick, migrationOptions("--skip-binary-metadata", "--skip-mappings"));
+        migrate(srcThick, destinationEndpoint(destThick), migrationOptions("--skip-binary-metadata", "--skip-mappings"));
 
         assertEquals(1, dest.cache("skip-metadata").size());
         assertNull(dest.binary().type(CustomData.class.getName()));
@@ -82,7 +117,7 @@ public class TypesMigrationTest extends AbstractMigrationTest {
 
     /** Tests that top-level and nested binary types migrate from caches created through both client APIs. */
     @Test
-    public void testDifferentlyCreatedCaches() throws Exception {
+    public void testBinaryTypesFromThickAndThinClients() throws Exception {
         // Keep two servers per cluster to connect through the second source server and check metadata on both destination servers.
         startClusters(2, 2);
 
@@ -98,7 +133,7 @@ public class TypesMigrationTest extends AbstractMigrationTest {
             client.<Integer, OtherData>cache(OTHER_CACHE).put(1, OTHER_DATA);
         }
 
-        migrate(srcThick, destThick, new IgniteMigrationConfiguration());
+        migrate(srcThick, destinationEndpoint(destThick), new IgniteMigrationConfiguration());
 
         assertMigratedCache(KNOWN_CACHE, KNOWN_DATA);
         assertMigratedCache(OTHER_CACHE, OTHER_DATA);

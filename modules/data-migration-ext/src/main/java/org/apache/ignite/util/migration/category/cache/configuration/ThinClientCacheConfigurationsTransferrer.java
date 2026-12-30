@@ -35,10 +35,7 @@ import org.apache.ignite.internal.processors.cache.CacheType;
 
 /** Transfers cache configurations with a thin-client source. */
 public class ThinClientCacheConfigurationsTransferrer extends AbstractCacheConfigurationsTransferrer<IgniteClient> {
-    /**
-     * Partition counts by source cache name, captured before the transformer can change affinity or rename the cache.
-     * Callers can use these counts to plan partition scans without requesting each cache configuration again.
-     */
+    /** Partition counts indexed by original source cache name. */
     private final Map<String, Integer> partitions = new HashMap<>();
 
     /**
@@ -51,15 +48,18 @@ public class ThinClientCacheConfigurationsTransferrer extends AbstractCacheConfi
     }
 
     /**
+     * Returns the partition count captured before cache renaming or affinity changes.
+     * This allows planning source partition scans without fetching the cache configuration again.
+     *
      * @param cache Original source cache name.
-     * @return Source partition count, or {@code -1} if the thin protocol did not expose it.
+     * @return Source partition count, or {@code -1} if unavailable.
      */
     public int partitions(String cache) {
         return partitions.getOrDefault(cache, -1);
     }
 
     /** {@inheritDoc} */
-    @Override List<CacheConfigurationMigrationEntity> sourceCaches() {
+    @Override protected List<CacheConfigurationMigrationEntity> sourceCaches() {
         List<CacheConfigurationMigrationEntity> res = new ArrayList<>();
 
         partitions.clear();

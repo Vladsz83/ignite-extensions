@@ -39,7 +39,6 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.cache.expiry.Duration;
 import javax.cache.expiry.ModifiedExpiryPolicy;
-import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteDataStreamer;
 import org.apache.ignite.IgniteException;
@@ -50,6 +49,7 @@ import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.internal.client.thin.TcpClientCache;
+import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.CacheType;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.IgniteInternalCache;
@@ -120,8 +120,9 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
      * @param log Logger.
      * @param mCfg Data transfer settings.
      * @param preparedCaches Selected cache configurations.
+     * @param cacheType Type of caches to transfer.
      */
-    AbstractCacheDataTransferrer(
+    protected AbstractCacheDataTransferrer(
         SRC src,
         IgniteLogger log,
         CacheDataMigrationConfiguration mCfg,
@@ -242,7 +243,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
     protected abstract void beforeTransfer(IgniteMigrationConsumer<?> dest);
 
     /** @return Whether the source scan provides entry versions and expiry timestamps. */
-    abstract boolean sourceProvidesEntryMetadata();
+    protected abstract boolean sourceProvidesEntryMetadata();
 
     /** @return Whether this source supplies conflict versions that must be preserved. */
     protected boolean preserveConflictVersions() {
@@ -250,7 +251,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
     }
 
     /** Reads assigned source scans into the bounded writer queue. */
-    abstract void read(IgniteMigrationConsumer<?> dest) throws InterruptedException, IgniteInterruptedCheckedException;
+    protected abstract void read(IgniteMigrationConsumer<?> dest) throws InterruptedException, IgniteInterruptedCheckedException;
 
     /** Consumes writer batches until every reader has finished. */
     private void write(IgniteMigrationConsumer<?> dest) throws InterruptedException, IgniteInterruptedCheckedException {
@@ -279,28 +280,28 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
     }
 
     /** @return Source caches selected for this transfer. */
-    final Set<String> sourceCacheNames() {
+    protected final Set<String> sourceCacheNames() {
         return Collections.unmodifiableSet(cacheNameMap.keySet());
     }
 
     /** @return Reader settings. */
-    final CacheDataMigrationConfiguration configuration() {
+    protected final CacheDataMigrationConfiguration configuration() {
         return mCfg;
     }
 
     /** Creates a batch for the mapped destination cache. */
-    final CacheMigrationBatch newBatch(String srcCache) {
+    protected final CacheMigrationBatch newBatch(String srcCache) {
         return new CacheMigrationBatch(cacheNameMap.get(srcCache), mCfg.getBatchSize());
     }
 
     /** Queues a pending batch if it contains entries. */
-    final void enqueue(@Nullable CacheMigrationBatch batch) throws InterruptedException {
+    protected final void enqueue(@Nullable CacheMigrationBatch batch) throws InterruptedException {
         if (batch != null && !batch.isEmpty())
             batches.put(batch);
     }
 
     /** Consumes one scan, keeping the cursor available for cancellation until it closes. */
-    final <T> CacheMigrationBatch readEntries(
+    protected final <T> CacheMigrationBatch readEntries(
         String cache,
         int part,
         int total,
@@ -412,7 +413,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         });
     }
 
-    /** Writes a batch to a {@link Ignite}. */
+    /** Writes a batch through a thick client using the configured streamer or cache API. */
     private void writeBatchWithThickClient(IgniteEx dest, CacheMigrationBatch entryBatch) {
         IgniteInternalCache<Object, Object> destCache = dest.cachex(entryBatch.cacheName);
 
@@ -430,9 +431,10 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
             throw new IgniteException("Destination cache is not available [cache='" + entryBatch.cacheName + "'].");
 
         boolean keepVer = preserveConflictVersions();
+        boolean keepMeta = keepVer || !mCfg.isSkipExpireTime() && entryBatch.hasExpireTime;
 
         if (mCfg.isUseDataStreamer()) {
-            if (keepVer || !mCfg.isSkipExpireTime() && entryBatch.hasExpireTime) {
+            if (keepMeta) {
                 throw new IgniteException("DataStreamer cannot preserve cache entry metadata. " +
                     "Use '--cache-data-skip-cdc-info' and '--cache-data-skip-expire-time', or disable DataStreamer.");
             }
@@ -441,55 +443,9 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
 
             for (CacheMigrationEntry entry : entryBatch.entries)
                 streamer.addData(entry.key(), destinationValue(destCache.context(), entry));
-
-            return;
         }
-
-        if (keepVer && !destCache.context().conflictNeedResolve()) {
-            throw new IgniteException("Conflict resolution must be configured on the destination servers " +
-                "and client node to preserve conflict versions [cache='" + entryBatch.cacheName + "']. " +
-                "Use '--cache-data-skip-cdc-info' to ignore source versions.");
-        }
-
-        if (keepVer || !mCfg.isSkipExpireTime() && entryBatch.hasExpireTime) {
-            Map<KeyCacheObject, GridCacheDrInfo> batch = new LinkedHashMap<>();
-
-            for (CacheMigrationEntry entry : entryBatch.entries) {
-                long expire = mCfg.isSkipExpireTime() || entry.expireTime() == null ? 0 : entry.expireTime();
-
-                if (expire > 0 && expire <= System.currentTimeMillis())
-                    continue;
-
-                // putAllConflict accepts an absolute expiry but also requires a version, even when CDC is skipped.
-                GridCacheVersion ver = keepVer
-                    ? entry.version()
-                    : destCache.context().versions().next(destCache.context().affinity().affinityTopologyVersion().topologyVersion());
-
-                if (ver == null)
-                    throw new IgniteException("Missing source conflict version [cache='" + entryBatch.cacheName + "'].");
-
-                ver = ver.conflictVersion();
-
-                KeyCacheObject cacheKey = destCache.context().toCacheKeyObject(entry.key());
-
-                Object val = destinationValue(destCache.context(), entry);
-
-                GridCacheDrInfo info = expire == 0
-                    ? new GridCacheDrInfo(destCache.context().toCacheObject(val), ver)
-                    : new GridCacheDrExpirationInfo(destCache.context().toCacheObject(val), ver, 0, expire);
-
-                batch.put(cacheKey, info);
-            }
-
-            if (!batch.isEmpty()) {
-                try {
-                    destCache.putAllConflict(batch);
-                }
-                catch (IgniteCheckedException e) {
-                    throw new IgniteException("Failed to write conflict-aware batch [cache='" + entryBatch.cacheName + "'].", e);
-                }
-            }
-        }
+        else if (keepMeta)
+            writeThickBatchWithMetadata(destCache, entryBatch, keepVer);
         else {
             if (!mCfg.isSkipExpireTime() && sourceProvidesEntryMetadata())
                 destCache = destCache.withExpiryPolicy(new ModifiedExpiryPolicy(Duration.ETERNAL));
@@ -515,45 +471,72 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         }
     }
 
-    /** Uses the internal thin-client operation when the public cache API cannot preserve source versions. */
-    @SuppressWarnings("unchecked")
-    private void writeBatchWithThinClient(IgniteClient dest, CacheMigrationBatch entryBatch) {
-        List<CacheMigrationEntry> entries = entryBatch.entries;
+    /** Writes source versions or absolute expiration times through the thick client's conflict API. */
+    private void writeThickBatchWithMetadata(IgniteInternalCache<Object, Object> cache, CacheMigrationBatch batch, boolean keepVer) {
+        GridCacheContext<Object, Object> ctx = cache.context();
 
-        ClientCache<Object, Object> cache = dest.cache(entryBatch.cacheName).withKeepBinary();
-
-        if (preserveConflictVersions()) {
-            if (thinConflictWarned.add(entryBatch.cacheName)) {
-                log.warning("Preserving source conflict versions through a thin destination uses Ignite's " +
-                    "internal conflict-aware client operation; the destination cluster must have conflict " +
-                    "resolution enabled [cache='" + entryBatch.cacheName + "'].");
-            }
-
-            Map<Object, T3<Object, GridCacheVersion, Long>> conflictBatch = new LinkedHashMap<>();
-
-            for (CacheMigrationEntry entry : entries) {
-                if (entry.version() == null) {
-                    throw new IgniteException("Thin conflict-aware batch contains entries without versions [cache='" +
-                        entryBatch.cacheName + "'].");
-                }
-
-                long expire = mCfg.isSkipExpireTime() || entry.expireTime() == null ? 0 : entry.expireTime();
-
-                if (expire > 0 && expire <= System.currentTimeMillis())
-                    continue;
-
-                conflictBatch.put(entry.key(), new T3<>(entry.value(), entry.version().conflictVersion(), expire));
-            }
-
-            if (!conflictBatch.isEmpty())
-                ((TcpClientCache<Object, Object>)cache).putAllConflict(conflictBatch);
-
-            return;
+        if (keepVer && !ctx.conflictNeedResolve()) {
+            throw new IgniteException("Conflict resolution must be configured on the destination servers " +
+                "and client node to preserve conflict versions [cache='" + batch.cacheName + "']. " +
+                "Use '--cache-data-skip-cdc-info' to ignore source versions.");
         }
 
-        boolean hasExpiry = !mCfg.isSkipExpireTime() && entryBatch.hasExpireTime;
+        Map<KeyCacheObject, GridCacheDrInfo> entries = new LinkedHashMap<>();
 
-        if (!hasExpiry) {
+        for (CacheMigrationEntry entry : batch.entries) {
+            long expire = expireTime(entry);
+
+            if (expire > 0 && expire <= System.currentTimeMillis())
+                continue;
+
+            // putAllConflict requires a version even when only the expiration time is preserved.
+            GridCacheVersion ver = keepVer ? entry.version()
+                : ctx.versions().next(ctx.affinity().affinityTopologyVersion().topologyVersion());
+
+            if (ver == null)
+                throw new IgniteException("Missing source conflict version [cache='" + batch.cacheName + "'].");
+
+            KeyCacheObject key = ctx.toCacheKeyObject(entry.key());
+            CacheObject val = ctx.toCacheObject(destinationValue(ctx, entry));
+
+            ver = ver.conflictVersion();
+
+            entries.put(key, expire == 0 ? new GridCacheDrInfo(val, ver) : new GridCacheDrExpirationInfo(val, ver, 0, expire));
+        }
+
+        if (entries.isEmpty())
+            return;
+
+        try {
+            cache.putAllConflict(entries);
+        }
+        catch (IgniteCheckedException e) {
+            throw new IgniteException("Failed to write conflict-aware batch [cache='" + batch.cacheName + "'].", e);
+        }
+    }
+
+    /** Writes a batch through a thin client. */
+    private void writeBatchWithThinClient(IgniteClient dest, CacheMigrationBatch entryBatch) {
+        List<CacheMigrationEntry> entries = entryBatch.entries;
+        ClientCache<Object, Object> cache = dest.cache(entryBatch.cacheName).withKeepBinary();
+
+        if (preserveConflictVersions())
+            writeThinBatchWithVersions(cache, entryBatch);
+        else if (!mCfg.isSkipExpireTime() && entryBatch.hasExpireTime) {
+            // Convert absolute expiry to remaining TTL immediately before each write.
+            for (CacheMigrationEntry entry : entries) {
+                long expire = expireTime(entry);
+                long now = System.currentTimeMillis();
+
+                if (expire > 0 && expire <= now)
+                    continue;
+
+                Duration ttl = expire == 0 ? Duration.ETERNAL : new Duration(TimeUnit.MILLISECONDS, expire - now);
+
+                cache.withExpirePolicy(new ModifiedExpiryPolicy(ttl)).put(entry.key(), entry.value());
+            }
+        }
+        else {
             if (!mCfg.isSkipExpireTime() && sourceProvidesEntryMetadata())
                 cache = cache.withExpirePolicy(new ModifiedExpiryPolicy(Duration.ETERNAL));
 
@@ -561,32 +544,47 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
                 CacheMigrationEntry entry = entries.get(0);
 
                 cache.put(entry.key(), entry.value());
-
-                return;
             }
+            else {
+                Map<Object, Object> values = new LinkedHashMap<>();
 
-            Map<Object, Object> values = new LinkedHashMap<>();
+                for (CacheMigrationEntry entry : entries)
+                    values.put(entry.key(), entry.value());
 
-            for (CacheMigrationEntry entry : entries)
-                values.put(entry.key(), entry.value());
+                cache.putAll(values);
+            }
+        }
+    }
 
-            cache.putAll(values);
-
-            return;
+    /** Uses the internal thin-client operation because the public cache API cannot preserve source versions. */
+    private void writeThinBatchWithVersions(ClientCache<Object, Object> cache, CacheMigrationBatch batch) {
+        if (thinConflictWarned.add(batch.cacheName)) {
+            log.warning("Preserving source conflict versions through a thin destination uses Ignite's " +
+                "internal conflict-aware client operation; the destination cluster must have conflict " +
+                "resolution enabled [cache='" + batch.cacheName + "'].");
         }
 
-        // Absolute source expiry is converted to a remaining TTL immediately before the operation.
-        for (CacheMigrationEntry entry : entries) {
-            long expire = entry.expireTime() == null ? 0 : entry.expireTime();
-            long now = System.currentTimeMillis();
+        Map<Object, T3<Object, GridCacheVersion, Long>> entries = new LinkedHashMap<>();
 
-            if (expire > 0 && expire <= now)
+        for (CacheMigrationEntry entry : batch.entries) {
+            if (entry.version() == null)
+                throw new IgniteException("Missing source conflict version [cache='" + batch.cacheName + "'].");
+
+            long expire = expireTime(entry);
+
+            if (expire > 0 && expire <= System.currentTimeMillis())
                 continue;
 
-            Duration ttl = expire == 0 ? Duration.ETERNAL : new Duration(TimeUnit.MILLISECONDS, expire - now);
-
-            cache.withExpirePolicy(new ModifiedExpiryPolicy(ttl)).put(entry.key(), entry.value());
+            entries.put(entry.key(), new T3<>(entry.value(), entry.version().conflictVersion(), expire));
         }
+
+        if (!entries.isEmpty())
+            ((TcpClientCache<Object, Object>)cache).putAllConflict(entries);
+    }
+
+    /** @return Absolute expiration time to transfer, or zero for an eternal entry. */
+    private long expireTime(CacheMigrationEntry entry) {
+        return mCfg.isSkipExpireTime() || entry.expireTime() == null ? 0 : entry.expireTime();
     }
 
     /** Prepares an entry value for this transferrer's destination cache. */
@@ -595,7 +593,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
     }
 
     /** A batch of entries and their metadata flags, exclusively owned by one reader or writer. */
-    static final class CacheMigrationBatch {
+    protected static final class CacheMigrationBatch {
         /** Destination cache name. */
         private final String cacheName;
 
@@ -622,7 +620,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         }
 
         /** @return Whether the batch has no entries. */
-        boolean isEmpty() {
+        public boolean isEmpty() {
             return entries.isEmpty();
         }
     }

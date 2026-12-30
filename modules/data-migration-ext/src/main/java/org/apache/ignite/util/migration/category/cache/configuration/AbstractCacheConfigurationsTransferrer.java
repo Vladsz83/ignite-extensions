@@ -37,8 +37,8 @@ import org.apache.ignite.util.migration.category.AbstractCategoryTransferrer;
  */
 public abstract class AbstractCacheConfigurationsTransferrer<SRC>
     extends AbstractCategoryTransferrer<SRC, CacheConfigurationMigrationEntity> {
-    /** Cache configurations migration settings. */
-    final CacheMigrationConfiguration mCfg;
+    /** Cache selection, transformation and creation settings. */
+    protected final CacheMigrationConfiguration mCfg;
 
     /** Prepared user caches in transfer order. */
     private List<CacheConfigurationMigrationEntity> cacheCfgs = Collections.emptyList();
@@ -48,7 +48,7 @@ public abstract class AbstractCacheConfigurationsTransferrer<SRC>
      * @param mCfg Migration settings.
      * @param log Logger.
      */
-    AbstractCacheConfigurationsTransferrer(SRC src, CacheMigrationConfiguration mCfg, IgniteLogger log) {
+    protected AbstractCacheConfigurationsTransferrer(SRC src, CacheMigrationConfiguration mCfg, IgniteLogger log) {
         super(src, IgniteMigrationCategory.CACHE_CONFIGURATION, CacheConfigurationMigrationEntity.class, log);
 
         this.mCfg = mCfg;
@@ -60,7 +60,7 @@ public abstract class AbstractCacheConfigurationsTransferrer<SRC>
     }
 
     /** @return Selected user cache definitions before transformation. */
-    abstract Collection<CacheConfigurationMigrationEntity> sourceCaches();
+    protected abstract Collection<CacheConfigurationMigrationEntity> sourceCaches();
 
     /** Prepares selected cache definitions and destination names without transferring them. */
     public void prepare() {

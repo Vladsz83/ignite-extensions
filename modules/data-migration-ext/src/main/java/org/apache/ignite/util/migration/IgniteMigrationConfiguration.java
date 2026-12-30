@@ -240,7 +240,7 @@ public class IgniteMigrationConfiguration {
             return autoFlushFrequency;
         }
 
-        /** Rejects invalid options before any data is written. */
+        /** Checks streamer settings and their compatibility with data structure overwrites. */
         void validate(boolean enabled, boolean overwriteDataStructures) {
             if (!enabled) {
                 A.ensure(!allowOverwrite && perNodeBufferSize == null && perNodeParallelOperations == null &&

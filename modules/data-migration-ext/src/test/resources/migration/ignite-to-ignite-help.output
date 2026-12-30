@@ -1,0 +1,41 @@
+Specify one source and one destination.
+--help displays this message.
+    ignite-to-ignite.sh [--cache-config-transformer class] [--cache-config-transformer-parameters key=value[,key=value,...]] [--skip-binary-metadata] [--skip-mappings] --src-client-node-config file|--src-thin host:port[,host:port,...]|--src-thin-config file --dest-client-node-config file|--dest-thin host:port[,host:port,...]|--dest-thin-config file|--destination class [--skip-data-structures|--overwrite-data-structures] [--cache-group-names group1[,group2,...]] [--cache-create-if-not-exists] [--cache-skip-creation] [--cache-skip-enrichment] [--streamer-allow-overwrite] [--streamer-per-node-buffer-size per_node_buffer_size] [--streamer-per-node-parallel-operations per_node_parallel_operations] [--streamer-per-thread-buffer-size per_thread_buffer_size] [--streamer-timeout timeout] [--streamer-auto-flush-frequency auto_flush_frequency] [--cache-data-batch-size batch_size] [--cache-data-read-threads read_threads] [--cache-data-write-threads write_threads] [--cache-data-queue-capacity queue_capacity] [--cache-data-read-limit-in-sec read_limit_in_sec] [--cache-data-write-limit-in-sec write_limit_in_sec] [--cache-data-skip-expire-time] [--cache-data-skip-cdc-info] [--cache-data-use-data-streamer] [--metastorage-keys key1[,key2,...]] [--metastorage-prefixes prefix1[,prefix2,...]] [--metastorage-skip-keys key1[,key2,...]] [--metastorage-skip-prefixes prefix1[,prefix2,...]]
+
+    Parameters:
+      --cache-config-transformer class                                      - Cache configuration transformer class name.
+      --cache-config-transformer-parameters key=value[,key=value,...]       - Transformer parameters.
+      --skip-binary-metadata                                                - Skip binary metadata registration.
+      --skip-mappings                                                       - Skip type mapping registration.
+      --src-client-node-config file                                         - Source IgniteConfiguration XML file.
+      --src-thin host:port[,host:port,...]                                  - Source thin client addresses.
+      --src-thin-config file                                                - Source ClientConfiguration XML file.
+      --dest-client-node-config file                                        - Destination IgniteConfiguration XML file.
+      --dest-thin host:port[,host:port,...]                                 - Destination thin client addresses.
+      --dest-thin-config file                                               - Destination ClientConfiguration XML file.
+      --destination class                                                   - Custom IgniteMigrationConsumer class name.
+      --skip-data-structures                                                - Skip data structure migration.
+      --overwrite-data-structures                                           - Overwrite existing data structures on the destination.
+      --cache-group-names group1[,group2,...]                               - Cache groups or ungrouped cache names.
+      --cache-create-if-not-exists                                          - Create missing caches and keep existing ones.
+      --cache-skip-creation                                                 - Require the destination caches to exist.
+      --cache-skip-enrichment                                               - Skip separately serialized cache configuration fields.
+      --streamer-allow-overwrite                                            - Allow DataStreamer to overwrite existing entries.
+      --streamer-per-node-buffer-size per_node_buffer_size                  - DataStreamer buffer size per node.
+      --streamer-per-node-parallel-operations per_node_parallel_operations  - Concurrent DataStreamer operations per node.
+      --streamer-per-thread-buffer-size per_thread_buffer_size              - DataStreamer buffer size per thread.
+      --streamer-timeout timeout                                            - Positive DataStreamer timeout in milliseconds or -1 for unlimited.
+      --streamer-auto-flush-frequency auto_flush_frequency                  - DataStreamer flush interval in milliseconds (0 disables automatic flush).
+      --cache-data-batch-size batch_size                                    - Entries per batch (1 by default).
+      --cache-data-read-threads read_threads                                - Number of reader threads (1 by default).
+      --cache-data-write-threads write_threads                              - Number of writer threads (1 by default).
+      --cache-data-queue-capacity queue_capacity                            - Maximum queued batches (64 by default).
+      --cache-data-read-limit-in-sec read_limit_in_sec                      - Read limit in entries per second (0 by default, unlimited).
+      --cache-data-write-limit-in-sec write_limit_in_sec                    - Write limit in entries per second (0 by default, unlimited).
+      --cache-data-skip-expire-time                                         - Skip source expiration times.
+      --cache-data-skip-cdc-info                                            - Skip source conflict versions.
+      --cache-data-use-data-streamer                                        - Load data through IgniteDataStreamer on a destination client node.
+      --metastorage-keys key1[,key2,...]                                    - Metastorage keys to copy, or * for all portable keys.
+      --metastorage-prefixes prefix1[,prefix2,...]                          - Metastorage key prefixes to copy.
+      --metastorage-skip-keys key1[,key2,...]                               - Metastorage keys to exclude (case-insensitive).
+      --metastorage-skip-prefixes prefix1[,prefix2,...]                     - Metastorage key prefixes to exclude (case-insensitive).

@@ -21,7 +21,10 @@ import java.util.Objects;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.jetbrains.annotations.Nullable;
 
-/** Cache entry and its optional metadata. */
+/**
+ * Cache entry and its optional metadata.
+ * A record would require a second allocation to assign the destination cache name after the entry is read.
+ */
 public class CacheMigrationEntry {
     /** Destination cache name, set when the entry is queued for writing. */
     @Nullable

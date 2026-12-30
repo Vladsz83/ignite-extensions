@@ -73,7 +73,7 @@ public class CacheMigrationConfiguration {
         return selected;
     }
 
-    /** Prepares the lookup set once, before reading source descriptors. */
+    /** Parses cache and group names into a lookup set. */
     public void prepare() {
         if (groupNames == null)
             return;

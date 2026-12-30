@@ -84,7 +84,7 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
     }
 
     /**
-     * Validates destination structures before transferring user cache data.
+     * Checks destination structures for conflicts and identifies collections to clear.
      *
      * @param dst Destination node.
      */
@@ -145,7 +145,7 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
             super(DataStructuresTransferrer.this.origin, DataStructuresTransferrer.this.log, cfg, caches, CacheType.DATA_STRUCTURES);
         }
 
-        /** Validate every streamer before clearing any existing collection. */
+        /** Validates every streamer before clearing any existing collection. */
         @Override protected void beforeTransfer(IgniteMigrationConsumer<?> dest) {
             super.beforeTransfer(dest);
 
@@ -158,6 +158,7 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
             }
 
             log.warning("Clearing existing destination collections before transferring data structures [count=" + toClear.size() + "].");
+
             toClear.forEach(Collection::clear);
         }
 

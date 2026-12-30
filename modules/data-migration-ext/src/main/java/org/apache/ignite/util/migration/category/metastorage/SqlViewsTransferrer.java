@@ -39,7 +39,7 @@ import org.apache.ignite.util.migration.IgniteMigrationCategory;
 import org.apache.ignite.util.migration.IgniteMigrationConsumer;
 import org.apache.ignite.util.migration.category.AbstractCategoryTransferrer;
 
-/** Transfers SQL views after cache data and data structures. */
+/** Transfers SQL views. */
 public class SqlViewsTransferrer extends AbstractCategoryTransferrer<IgniteEx, T2<String, Serializable>> {
     /** Distributed metastorage key prefix for SQL views. */
     private static final String VIEW_PREFIX = "ignite.internal.sql.view.";

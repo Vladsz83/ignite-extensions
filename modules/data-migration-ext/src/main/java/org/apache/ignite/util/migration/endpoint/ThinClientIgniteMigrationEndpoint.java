@@ -103,8 +103,8 @@ public class ThinClientIgniteMigrationEndpoint implements IgniteMigrationConsume
                 return;
 
             case CACHE_ENTRY:
-                throw new IgniteException("Direct cache entry acceptance is not supported. " +
-                    "Use origin() for optimized batch writes.");
+                throw new IgniteException("Individual cache entries can be written through origin(). " +
+                    "Writing them through accept() is not supported because it would bypass optimized batch writes.");
 
             default:
                 throw new IgniteException("Destination does not accept migration category: " + category);

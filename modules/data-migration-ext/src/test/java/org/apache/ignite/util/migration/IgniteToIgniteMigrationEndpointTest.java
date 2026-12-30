@@ -33,8 +33,8 @@ import static org.apache.ignite.util.migration.IgniteToIgniteMigrationCommandLin
 import static org.apache.ignite.util.migration.IgniteToIgniteMigrationCommandLine.nodeConfiguration;
 import static org.apache.ignite.util.migration.IgniteToIgniteMigrationCommandLine.thinConfiguration;
 
-/** Spring XML connection configuration and cluster identity validation tests. */
-public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest {
+/** Tests migration endpoint configuration, peer class loading and cluster identity validation. */
+public class IgniteToIgniteMigrationEndpointTest extends AbstractMigrationTest {
     /** Disables P2P on destination nodes when checking installed extension classes. */
     private boolean noDestP2p;
 
@@ -74,7 +74,7 @@ public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest 
 
     /** Tests that the client node uses the discovery settings from XML. */
     @Test
-    public void testValidXml() throws Exception {
+    public void testClientNodeXml() throws Exception {
         try (GenericApplicationContext ctx = context("migration/source.xml")) {
             IgniteConfiguration cfg = nodeConfiguration(ctx, "source");
 
@@ -127,7 +127,7 @@ public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest 
     /** Tests that all endpoint combinations reject migration within one cluster and release their connections. */
     @Test
     public void testSameCluster() throws Exception {
-        startClusters();
+        startClusters(1, 1);
 
         for (boolean srcThick : new boolean[] {false, true}) {
             for (boolean destThick : new boolean[] {false, true}) {
@@ -135,16 +135,8 @@ public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest 
                     ? ThickClientIgniteMigrationEndpoint.create(getConfiguration(SRC + "-writer").setClientMode(true))
                     : ThinClientIgniteMigrationEndpoint.create(new ClientConfiguration().setAddresses(thinAddress(SRC + "-0")));
 
-                assertThrows(
-                    log,
-                    () -> {
-                        migrate(srcThick, writer, new IgniteMigrationConfiguration());
-
-                        return null;
-                    },
-                    IgniteException.class,
-                    "Source and destination must be different clusters."
-                );
+                assertMigrationFails(srcThick, writer, new IgniteMigrationConfiguration(), IgniteException.class,
+                    "Source and destination must be different clusters.");
 
                 assertEquals(1, src.cluster().nodes().size());
             }

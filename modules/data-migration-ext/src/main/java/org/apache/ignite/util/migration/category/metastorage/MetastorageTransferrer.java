@@ -62,9 +62,10 @@ public class MetastorageTransferrer extends AbstractCategoryTransferrer<IgniteEx
 
         boolean allKeys = mCfg.allKeysSelected();
 
-        log.warning(allKeys
-            ? "All portable metastorage entries are selected, including internal settings; destination values can be overwritten."
-            : "Explicitly selected metastorage entries can overwrite destination values.");
+        if (allKeys)
+            log.warning("The metastorage wildcard can overwrite internal settings on the destination.");
+        else
+            info("Transferring metastorage entries selected by key or prefix.");
 
         try {
             origin.context().distributedMetastorage().iterate("", (key, val) -> {

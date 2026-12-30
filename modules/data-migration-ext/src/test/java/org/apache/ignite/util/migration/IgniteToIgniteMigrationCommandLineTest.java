@@ -17,6 +17,9 @@
 
 package org.apache.ignite.util.migration;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
@@ -27,11 +30,14 @@ import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.util.migration.endpoint.ThickClientIgniteMigrationEndpoint;
 import org.junit.Test;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.apache.ignite.testframework.GridTestUtils.readResource;
 import static org.apache.ignite.util.migration.IgniteToIgniteMigrationCommandLine.parse;
 import static org.apache.ignite.util.migration.category.cache.data.CacheDataMigrationConfiguration.DFLT_BATCH_SIZE;
 import static org.apache.ignite.util.migration.category.cache.data.CacheDataMigrationConfiguration.DFLT_QUEUE_CAPACITY;
 import static org.apache.ignite.util.migration.category.cache.data.CacheDataMigrationConfiguration.DFLT_READ_THREADS;
 import static org.apache.ignite.util.migration.category.cache.data.CacheDataMigrationConfiguration.DFLT_WRITE_THREADS;
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertThrows;
 
 /** */
@@ -81,11 +87,31 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         }
     }
 
-    /** Tests that help is available even when the other arguments are invalid. */
+    /** Tests that the full help text is printed even when other arguments are invalid. */
     @Test
-    public void testHelp() {
-        assertEquals(0, IgniteToIgniteMigrationCommandLine.run("--help"));
-        assertEquals(0, IgniteToIgniteMigrationCommandLine.run("--src-thin", "invalid", "--help", "--unknown"));
+    public void testHelp() throws IOException {
+        byte[] template = readResource(getClass().getClassLoader(), "migration/ignite-to-ignite-help.output");
+        String[] exp = new String(template, UTF_8).lines().toArray(String[]::new);
+
+        assertArrayEquals(exp, helpOutput("--help"));
+        assertArrayEquals(exp, helpOutput("--src-thin", "invalid", "--help", "--unknown"));
+    }
+
+    /** @return Help lines printed by a successful command. */
+    private static String[] helpOutput(String... args) {
+        PrintStream sysOut = System.out;
+        ByteArrayOutputStream testOut = new ByteArrayOutputStream();
+
+        try (PrintStream out = new PrintStream(testOut, true, UTF_8)) {
+            System.setOut(out);
+
+            assertEquals(0, IgniteToIgniteMigrationCommandLine.run(args));
+        }
+        finally {
+            System.setOut(sysOut);
+        }
+
+        return testOut.toString(UTF_8).lines().toArray(String[]::new);
     }
 
     /** Tests that only explicitly supplied options replace the migration defaults. */
@@ -125,7 +151,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     /** Tests that a new streamer receives the configured buffer sizes, timeout and overwrite policy. */
     @Test
     public void testDataStreamerSettings() throws Exception {
-        startClusters();
+        startClusters(1, 1);
 
         dest.createCache(smallCache("streamer-settings"));
 
@@ -158,7 +184,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     /** Tests that cache renaming, metastorage filters and skipping data structures work together. */
     @Test
     public void testMigrateSelectedData() throws Exception {
-        startClusters();
+        startClusters(1, 1);
 
         src.createCache(smallCache("selected")).put(1, "value");
         src.atomicLong("counter", 42, true);
@@ -187,7 +213,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     /** Tests that DataStreamer writes to the cache renamed by a destination-aware transformer. */
     @Test
     public void testMigrateWithDataStreamerAndRenamer() throws Exception {
-        startClusters();
+        startClusters(1, 1);
 
         src.createCache(smallCache("cli")).put(1, "value");
 
@@ -205,7 +231,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     /** Tests that a destination-aware transformer works with a thin destination. */
     @Test
     public void testBiCacheConfigurationTransformer() throws Exception {
-        startClusters();
+        startClusters(1, 1);
 
         src.createCache(smallCache("thin-bi-function")).put(1, "value");
 
@@ -220,7 +246,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     /** Tests that a custom destination can reuse an existing cache. */
     @Test
     public void testCustomDestination() throws Exception {
-        startClusters();
+        startClusters(1, 1);
 
         CacheConfiguration<Object, Object> cfg = smallCache("custom-destination").setGroupName("grp1");
 

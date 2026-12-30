@@ -104,7 +104,7 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
     }
 
     /** {@inheritDoc} */
-    @Override void read(IgniteMigrationConsumer<?> dest) throws InterruptedException, IgniteInterruptedCheckedException {
+    @Override protected void read(IgniteMigrationConsumer<?> dest) throws InterruptedException, IgniteInterruptedCheckedException {
         Set<Object> visited = skipBinaryMeta && skipTypeMappings ? null : Collections.newSetFromMap(new IdentityHashMap<>());
         CacheMigrationBatch batch = null;
         String batchCache = null;
@@ -130,7 +130,7 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
     }
 
     /** {@inheritDoc} */
-    @Override boolean sourceProvidesEntryMetadata() {
+    @Override protected boolean sourceProvidesEntryMetadata() {
         return false;
     }
 

@@ -28,7 +28,7 @@ import org.apache.ignite.util.migration.category.AbstractCategoryTransferrer;
 
 import static org.apache.ignite.internal.MarshallerPlatformIds.JAVA_ID;
 
-/** Transfers Java mappings with a thin-client source. */
+/** Transfers Java mappings for types known to the source thin client at the time of the call. */
 public class ThinClientTypeMappingsTransferrer extends AbstractCategoryTransferrer<IgniteClient, TypeMappingMigrationEntity> {
     /**
      * @param from Connected source.

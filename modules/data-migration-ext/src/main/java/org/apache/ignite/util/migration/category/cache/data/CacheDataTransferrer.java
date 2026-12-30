@@ -86,7 +86,7 @@ public class CacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteEx>
     }
 
     /** {@inheritDoc} */
-    @Override boolean sourceProvidesEntryMetadata() {
+    @Override protected boolean sourceProvidesEntryMetadata() {
         return true;
     }
 
@@ -98,7 +98,7 @@ public class CacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteEx>
     }
 
     /** {@inheritDoc} */
-    @Override void read(IgniteMigrationConsumer<?> dest) throws InterruptedException, IgniteInterruptedCheckedException {
+    @Override protected void read(IgniteMigrationConsumer<?> dest) throws InterruptedException, IgniteInterruptedCheckedException {
         Map<String, CacheMigrationBatch> pending = new LinkedHashMap<>();
         T2<String, Integer> task;
 

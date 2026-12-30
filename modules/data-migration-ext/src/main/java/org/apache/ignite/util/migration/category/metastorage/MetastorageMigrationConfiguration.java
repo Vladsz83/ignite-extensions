@@ -93,7 +93,7 @@ public class MetastorageMigrationConfiguration {
         return excludedPrefixes;
     }
 
-    /** Parses the selection once before opening either connection. */
+    /** Parses the selected keys and prefixes and normalizes case-insensitive exclusions. */
     public void prepare() {
         includedKeys = parse(keys);
         includedPrefixes = parse(prefixes);

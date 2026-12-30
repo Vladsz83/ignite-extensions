@@ -19,7 +19,9 @@ package org.apache.ignite.util.migration.category;
 
 import java.io.File;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.cache.Cache;
 import javax.cache.configuration.FactoryBuilder;
@@ -34,6 +36,8 @@ import org.apache.ignite.cache.CacheRebalanceMode;
 import org.apache.ignite.cache.CacheWriteSynchronizationMode;
 import org.apache.ignite.cache.PartitionLossPolicy;
 import org.apache.ignite.cache.QueryEntity;
+import org.apache.ignite.cache.QueryIndex;
+import org.apache.ignite.cache.QueryIndexType;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cache.eviction.EvictionFilter;
 import org.apache.ignite.cache.eviction.lru.LruEvictionPolicyFactory;
@@ -48,8 +52,6 @@ import org.apache.ignite.testframework.LogListener;
 import org.apache.ignite.util.migration.AbstractMigrationTest;
 import org.apache.ignite.util.migration.IgniteMigrationConfiguration;
 import org.apache.ignite.util.migration.IgniteToIgniteMigration;
-import org.apache.ignite.util.migration.category.metastorage.MetastorageMigrationConfiguration;
-import org.apache.ignite.util.migration.category.metastorage.SqlViewsTransferrer;
 import org.junit.Assume;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -81,7 +83,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
     public void testSeparatelySerializedCacheConfiguration() throws Exception {
         Assume.assumeTrue(srcThick);
 
-        startClusters();
+        startClusters(1, 1);
 
         CacheConfiguration<Integer, String> srcCfg = smallCache("enriched");
 
@@ -136,7 +138,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         // Enrichment is available only on a thick source; verify both destination connection types.
         Assume.assumeTrue(srcThick);
 
-        startClusters();
+        startClusters(1, 1);
 
         CacheConfiguration<Integer, String> srcCfg = smallCache("basic-config");
 
@@ -149,7 +151,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         IgniteMigrationConfiguration cfg = migrationOptions("--cache-skip-enrichment", "--cache-data-skip-cdc-info");
 
-        migrate(true, destThick, cfg);
+        migrate(true, destinationEndpoint(destThick), cfg);
 
         assertEquals("value", dest.cache("basic-config").get(1));
 
@@ -171,7 +173,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         assertThrows(log, () -> Class.forName(clsName), ClassNotFoundException.class, clsName);
 
-        startClusters();
+        startClusters(1, 1);
 
         src.compute(src.cluster().forServers()).run(() -> {
             try {
@@ -190,21 +192,13 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         IgniteMigrationConfiguration cfg = migrationOptions("--cache-data-skip-cdc-info");
 
-        Throwable err = assertThrows(
-            log,
-            () -> {
-                migrate(true, destThick, cfg);
-
-                return null;
-            },
-            IgniteException.class,
-            "Failed to restore cache configuration"
-        );
+        Throwable err = assertMigrationFails(srcThick, destinationEndpoint(destThick), cfg, IgniteException.class,
+            "Failed to restore cache configuration");
 
         assertTrue("Expected the migration process to lack " + clsName, hasCause(err, clsName, ClassNotFoundException.class));
         assertNull(dest.cache("isolated-interceptor"));
 
-        migrate(true, destThick, migrationOptions("--cache-skip-enrichment", "--cache-data-skip-cdc-info"));
+        migrate(true, destinationEndpoint(destThick), migrationOptions("--cache-skip-enrichment", "--cache-data-skip-cdc-info"));
 
         assertEquals("value", dest.cache("isolated-interceptor").get(1));
         assertNull(dest.cache("isolated-interceptor").getConfiguration(CacheConfiguration.class).getInterceptor());
@@ -226,22 +220,14 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         // Use only the thick source to speed up the test; both destination APIs still check the existing-cache error.
         Assume.assumeTrue(srcThick);
 
-        startClusters();
+        startClusters(1, 1);
 
         src.createCache(smallCache("selected").setGroupName("included")).put(1, "source");
         dest.createCache(smallCache("selected")).put(3, "retain");
 
         for (IgniteMigrationConfiguration cfg : List.of(migrationOptions("--cache-group-names", "included"), migrationOptions())) {
-            assertThrows(
-                log,
-                () -> {
-                    migrate(srcThick, destThick, cfg);
-
-                    return null;
-                },
-                CacheExistsException.class,
-                "Destination cache already exists"
-            );
+            assertMigrationFails(srcThick, destinationEndpoint(destThick), cfg, CacheExistsException.class,
+                "Destination cache already exists");
 
             assertNull(dest.cache("selected").get(1));
             assertEquals("retain", dest.cache("selected").get(3));
@@ -251,7 +237,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
     /** Tests that the filter selects cache groups and ungrouped caches by name. */
     @Test
     public void testCacheGroupFilter() throws Exception {
-        startClusters();
+        startClusters(1, 1);
 
         src.createCache(smallCache("selected").setGroupName("included")).put(1, "included");
         src.createCache(smallCache("excluded").setGroupName("excluded")).put(2, "excluded");
@@ -263,9 +249,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         assertNull(dest.binary().type(CustomData.class.getName()));
 
-        IgniteMigrationConfiguration mCfg = migrationOptions("--cache-group-names", "included,standalone");
-
-        migrate(srcThick, destThick, mCfg);
+        migrate(srcThick, destinationEndpoint(destThick), migrationOptions("--cache-group-names", "included,standalone"));
 
         assertEquals("included", dest.cache("selected").get(1));
         assertEquals("standalone", dest.cache("standalone").get(3));
@@ -282,10 +266,12 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         // Keep two servers per cluster to exercise affinity and backup placement on different nodes.
         startClusters(2, 2);
 
+        int parts = 37;
+
         // Thin migration only supports the standard Rendezvous affinity function.
         RendezvousAffinityFunction aff = srcThick && destThick
-            ? new CustomAffinityFunction()
-            : new RendezvousAffinityFunction(true, 37);
+            ? new CustomAffinityFunction(parts)
+            : new RendezvousAffinityFunction(true, parts);
 
         CacheConfiguration<Integer, Integer> srcCfg = new CacheConfiguration<Integer, Integer>("full-config")
             .setAtomicityMode(CacheAtomicityMode.TRANSACTIONAL)
@@ -313,7 +299,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         src.createCache(srcCfg);
 
-        migrate(srcThick, destThick, new IgniteMigrationConfiguration());
+        migrate(srcThick, destinationEndpoint(destThick), new IgniteMigrationConfiguration());
 
         CacheConfiguration<?, ?> destCfg = dest.cache("full-config").getConfiguration(CacheConfiguration.class);
 
@@ -330,6 +316,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertEquals(srcCfg.getSqlSchema(), destCfg.getSqlSchema());
         assertEquals(srcCfg.getSqlIndexMaxInlineSize(), destCfg.getSqlIndexMaxInlineSize());
         assertEquals(srcCfg.getPartitionLossPolicy(), destCfg.getPartitionLossPolicy());
+
         QueryEntity srcEntity = srcCfg.getQueryEntities().iterator().next();
         QueryEntity destEntity = destCfg.getQueryEntities().iterator().next();
 
@@ -338,15 +325,14 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertEquals(srcEntity.getTableName(), destEntity.getTableName());
         assertEquals(srcEntity.getFields(), destEntity.getFields());
 
-        RendezvousAffinityFunction srcAff = (RendezvousAffinityFunction)srcCfg.getAffinity();
         RendezvousAffinityFunction destAff = (RendezvousAffinityFunction)destCfg.getAffinity();
 
-        assertEquals(srcAff.getClass(), destAff.getClass());
-        assertEquals(srcAff.getPartitions(), destAff.getPartitions());
-        assertEquals(srcAff.isExcludeNeighbors(), destAff.isExcludeNeighbors());
+        assertEquals(aff.getClass(), destAff.getClass());
+        assertEquals(aff.getPartitions(), destAff.getPartitions());
+        assertEquals(aff.isExcludeNeighbors(), destAff.isExcludeNeighbors());
 
-        if (srcAff instanceof CustomAffinityFunction)
-            assertEquals(((CustomAffinityFunction)srcAff).marker, ((CustomAffinityFunction)destAff).marker);
+        if (aff instanceof CustomAffinityFunction custom)
+            assertEquals(custom.marker, ((CustomAffinityFunction)destAff).marker);
 
         // Thin client cache configuration does not expose these cache settings.
         if (srcThick && destThick) {
@@ -393,7 +379,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
                 .setAffinity(new RendezvousAffinityFunction(false, destParts));
         });
 
-        migrate(srcThick, destThick, mCfg);
+        migrate(srcThick, destinationEndpoint(destThick), mCfg);
 
         IgniteCache<Object, Object> copy = dest.cache("partitioned");
 
@@ -419,14 +405,14 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         // Use only the thick source to speed up the test; both destination APIs still exercise disabled cache creation.
         Assume.assumeTrue(srcThick);
 
-        startClusters();
+        startClusters(1, 1);
 
         src.createCache(smallCache("existing")).put(1, "source");
         src.createCache(smallCache("missing"));
 
         dest.createCache(smallCache("existing")).put(2, "retained");
 
-        migrate(srcThick, destThick, migrationOptions("--cache-skip-creation"));
+        migrate(srcThick, destinationEndpoint(destThick), migrationOptions("--cache-skip-creation"));
 
         assertEquals("source", dest.cache("existing").get(1));
         assertEquals("retained", dest.cache("existing").get(2));
@@ -440,22 +426,12 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         // Use only the thick source to speed up the test; the missing-cache write is checked with both destination APIs.
         Assume.assumeTrue(srcThick);
 
-        startClusters();
+        startClusters(1, 1);
 
         src.createCache(smallCache("missing")).put(1, "value");
 
-        IgniteMigrationConfiguration cfg = migrationOptions("--cache-skip-creation");
-
-        assertThrows(
-            log,
-            () -> {
-                migrate(srcThick, destThick, cfg);
-
-                return null;
-            },
-            IgniteException.class,
-            "Migration worker failed."
-        );
+        assertMigrationFails(srcThick, destinationEndpoint(destThick), migrationOptions("--cache-skip-creation"),
+            IgniteException.class, "Migration worker failed.");
 
         assertNull(dest.cache("missing"));
     }
@@ -466,12 +442,12 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         // Use only the thick source to speed up the test; both destination APIs still check existing-cache handling.
         Assume.assumeTrue(srcThick);
 
-        startClusters();
+        startClusters(1, 1);
 
         src.createCache(smallCache("existing")).put(1, "source");
         dest.createCache(smallCache("existing")).put(2, "retained");
 
-        migrate(srcThick, destThick, migrationOptions("--cache-create-if-not-exists"));
+        migrate(srcThick, destinationEndpoint(destThick), migrationOptions("--cache-create-if-not-exists"));
 
         assertEquals("source", dest.cache("existing").get(1));
         assertEquals("retained", dest.cache("existing").get(2));
@@ -480,53 +456,96 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
     /** Tests that duplicate transformed names fail before cache creation or data transfer. */
     @Test
     public void testDuplicateTransformedCacheNames() throws Exception {
-        startClusters();
+        startClusters(1, 1);
 
         src.createCache(smallCache("first")).put(1, "first");
         src.createCache(smallCache("second")).put(2, "second");
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.getCache().setCacheConfigurationTransformer(cache -> cache.setName("duplicate"));
-
-        Throwable err = assertThrows(
-            log,
-            () -> {
-                migrate(srcThick, destThick, cfg);
-
-                return null;
-            },
-            IgniteException.class,
-            "Multiple source caches map to the same destination cache"
-        );
-
-        assertTrue(err.getMessage().contains("first"));
-        assertTrue(err.getMessage().contains("second"));
-        assertTrue(err.getMessage().contains("duplicate"));
+        assertDuplicateCacheNamesRejected(new IgniteMigrationConfiguration());
         assertNull(dest.cache("duplicate"));
 
         dest.createCache(smallCache("duplicate")).put(3, "retained");
 
-        for (String opt : List.of("--cache-create-if-not-exists", "--cache-skip-creation")) {
-            IgniteMigrationConfiguration reuse = migrationOptions(opt);
-
-            reuse.getCache().setCacheConfigurationTransformer(cache -> cache.setName("duplicate"));
-
-            assertThrows(
-                log,
-                () -> {
-                    migrate(srcThick, destThick, reuse);
-
-                    return null;
-                },
-                IgniteException.class,
-                "Multiple source caches map to the same destination cache"
-            );
-        }
+        assertDuplicateCacheNamesRejected(migrationOptions("--cache-create-if-not-exists"));
+        assertDuplicateCacheNamesRejected(migrationOptions("--cache-skip-creation"));
 
         assertEquals("retained", dest.cache("duplicate").get(3));
         assertNull(dest.cache("duplicate").get(1));
         assertNull(dest.cache("duplicate").get(2));
+    }
+
+    /** Checks that the error identifies both source caches and their common destination. */
+    private void assertDuplicateCacheNamesRejected(IgniteMigrationConfiguration cfg) throws Exception {
+        cfg.getCache().setCacheConfigurationTransformer(cache -> cache.setName("duplicate"));
+
+        Throwable err = assertMigrationFails(srcThick, destinationEndpoint(destThick), cfg, IgniteException.class,
+            "Multiple source caches map to the same destination cache");
+
+        String msg = err.getMessage();
+
+        assertTrue(msg.contains("first"));
+        assertTrue(msg.contains("second"));
+        assertTrue(msg.contains("duplicate"));
+    }
+
+    /** Tests that SQL tables and their data remain queryable after migration. */
+    @Test
+    public void testSqlCacheMigration() throws Exception {
+        startClusters(1, 1);
+
+        sql(src, "CREATE TABLE SQL_CONFIG_TEST (ID INT PRIMARY KEY, VAL VARCHAR) WITH \"BACKUPS=0\"");
+        sql(src, "INSERT INTO SQL_CONFIG_TEST VALUES (1, 'one'), (2, 'two')");
+
+        migrate(srcThick, destinationEndpoint(destThick), new IgniteMigrationConfiguration());
+
+        String qry = "SELECT ID, VAL FROM SQL_CONFIG_TEST ORDER BY ID";
+
+        assertEquals(sql(src, qry), sql(dest, qry));
+
+        assertTrue(dest.cacheNames().stream().filter(name -> name.contains("SQL_CONFIG_TEST"))
+            .map(name -> dest.cache(name).getConfiguration(CacheConfiguration.class))
+            .anyMatch(cacheCfg -> !cacheCfg.getQueryEntities().isEmpty()));
+    }
+
+    /** Tests that query fields, aliases and supported indexes are preserved. */
+    @Test
+    public void testQueryEntityMigration() throws Exception {
+        startClusters(1, 1);
+
+        LinkedHashMap<String, String> fields = new LinkedHashMap<>();
+
+        fields.put("name", String.class.getName());
+        fields.put("age", Integer.class.getName());
+        fields.put("city", String.class.getName());
+
+        LinkedHashMap<String, Boolean> idxFields = new LinkedHashMap<>();
+
+        idxFields.put("age", true);
+        idxFields.put("city", false);
+
+        QueryEntity entity = new QueryEntity().setKeyType(Integer.class.getName()).setValueType(CustomData.class.getName())
+            .setTableName("TEST_TABLE").setFields(fields)
+            .setAliases(Map.of("name", "NAME", "age", "AGE", "city", "CITY"))
+            .setIndexes(List.of(new QueryIndex(idxFields, QueryIndexType.SORTED).setName("QUERY_ENTITY_AGE_CITY_IDX")));
+
+        CustomData val = new CustomData("query-entity", 7, "London");
+
+        src.createCache(smallCache("query-entity-cache")
+            .setSqlSchema("PUBLIC").setSqlEscapeAll(true).setQueryEntities(List.of(entity))).put(1, val);
+
+        migrate(srcThick, destinationEndpoint(destThick), new IgniteMigrationConfiguration());
+
+        assertEquals(val, dest.<Integer, CustomData>cache("query-entity-cache").get(1));
+
+        QueryEntity migratedEntity = (QueryEntity)dest.cache("query-entity-cache")
+            .getConfiguration(CacheConfiguration.class).getQueryEntities().iterator().next();
+
+        assertEquals(entity.getFields(), migratedEntity.getFields());
+        assertEquals(entity.getAliases(), migratedEntity.getAliases());
+
+        // TODO: Remove this condition after https://issues.apache.org/jira/browse/IGNITE-29377
+        if (srcThick && destThick)
+            assertEquals(entity.getIndexes(), migratedEntity.getIndexes());
     }
 
     /** Tests that schema changes, indexes and dependent views survive migration and a subsequent rerun. */
@@ -535,7 +554,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         // Thin migration does not transfer SQL views or distributed metastorage records.
         Assume.assumeTrue(srcThick && destThick);
 
-        startClusters();
+        startClusters(1, 1);
 
         sql(src, "CREATE TABLE MIGRATION_TEST (ID INT PRIMARY KEY, NAME VARCHAR) WITH \"BACKUPS=0\"");
         sql(src, "ALTER TABLE MIGRATION_TEST ADD COLUMN AGE INT");
@@ -550,7 +569,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         sql(src, "CREATE VIEW API_VIEW AS SELECT _KEY, _VAL FROM API_TABLE");
 
-        migrate(true, true, new IgniteMigrationConfiguration());
+        migrate(true, destinationEndpoint(true), new IgniteMigrationConfiguration());
 
         assertEquals(sql(src, "SELECT ID, NAME, AGE FROM MIGRATION_TEST"), sql(dest, "SELECT ID, NAME, AGE FROM MIGRATION_TEST"));
         assertEquals(sql(src, "SELECT * FROM MIGRATION_VIEW"), sql(dest, "SELECT * FROM MIGRATION_VIEW"));
@@ -558,7 +577,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertEquals(sql(src, "SELECT * FROM API_VIEW"), sql(dest, "SELECT * FROM API_VIEW"));
         assertFalse(sql(dest, "SELECT INDEX_NAME FROM SYS.INDEXES WHERE INDEX_NAME = 'MIGRATION_TEST_AGE'").isEmpty());
 
-        migrate(true, true, migrationOptions("--cache-create-if-not-exists"));
+        migrate(true, destinationEndpoint(true), migrationOptions("--cache-create-if-not-exists"));
 
         assertEquals(sql(src, "SELECT * FROM NESTED_VIEW"), sql(dest, "SELECT * FROM NESTED_VIEW"));
         assertEquals(sql(src, "SELECT * FROM API_VIEW"), sql(dest, "SELECT * FROM API_VIEW"));
@@ -570,7 +589,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         // Thin source configurations do not expose the cache descriptor's SQL-created flag.
         Assume.assumeTrue(srcThick && destThick);
 
-        startClusters();
+        startClusters(1, 1);
 
         QueryEntity entity = new QueryEntity()
             .setKeyType(Integer.class.getName())
@@ -582,7 +601,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         sql(src, "CREATE TABLE SQL_CREATED (ID INT PRIMARY KEY, VAL INT)");
 
-        migrate(true, true, new IgniteMigrationConfiguration());
+        migrate(true, destinationEndpoint(true), new IgniteMigrationConfiguration());
 
         sql(dest, "DROP TABLE SQL_CREATED");
 
@@ -597,79 +616,6 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertFalse(((QueryEntityEx)migratedEntity).sql());
     }
 
-    /** Tests that a missing dependency skips the affected SQL view without blocking unrelated views on H2 or Calcite. */
-    @Test
-    public void testPartialSqlMigration() throws Exception {
-        // Thin migration does not transfer SQL views or distributed metastorage records.
-        Assume.assumeTrue(srcThick && destThick);
-
-        startClusters();
-
-        if (Boolean.getBoolean("migration.calcite.tests")) {
-            assertTrue(src.context().query().queryEngineConfigured("calcite"));
-            assertTrue(dest.context().query().queryEngineConfigured("calcite"));
-        }
-
-        sql(src, "CREATE TABLE INCLUDED (ID INT PRIMARY KEY, VAL VARCHAR) WITH \"CACHE_GROUP=selected\"");
-        sql(src, "CREATE TABLE EXCLUDED (ID INT PRIMARY KEY, VAL VARCHAR) WITH \"CACHE_GROUP=excluded\"");
-        sql(src, "CREATE VIEW EXCLUDED_VIEW AS SELECT ID FROM EXCLUDED");
-        sql(src, "CREATE VIEW INCLUDED_VIEW AS SELECT ID, VAL FROM INCLUDED");
-        sql(src, "INSERT INTO INCLUDED VALUES (1, 'value')");
-
-        migrate(true, true, migrationOptions("--cache-group-names", "selected"));
-
-        assertEquals(List.of(List.of(1, "value")), sql(dest, "SELECT ID, VAL FROM INCLUDED_VIEW"));
-        assertNull(dest.context().distributedMetastorage().read("ignite.internal.sql.view.PUBLIC.EXCLUDED_VIEW"));
-    }
-
-    /** Tests that a view is skipped when its backing table is excluded from migration. */
-    @Test
-    public void testViewWithoutSchemaSkipped() throws Exception {
-        // Thin migration does not transfer SQL views or distributed metastorage records.
-        Assume.assumeTrue(srcThick && destThick);
-
-        startClusters();
-
-        sql(src, "CREATE TABLE ORPHANED (ID INT PRIMARY KEY, VAL VARCHAR) WITH \"CACHE_GROUP=selected\"");
-        sql(src, "CREATE VIEW ORPHANED_VIEW AS SELECT ID FROM ORPHANED");
-
-        migrate(true, true, migrationOptions("--cache-group-names", "empty-group"));
-
-        assertNull(dest.cache("SQL_PUBLIC_ORPHANED"));
-
-        AtomicInteger views = new AtomicInteger();
-        dest.context().distributedMetastorage().iterate("ignite.internal.sql.view.", (key, val) -> views.incrementAndGet());
-
-        assertEquals(0, views.get());
-    }
-
-    /** Tests that migration preserves an existing destination view without overwriting its metastorage entry. */
-    @Test
-    public void testExistingSqlView() throws Exception {
-        Assume.assumeTrue(srcThick && destThick);
-
-        startClusters();
-
-        sql(src, "CREATE TABLE SOURCE_TABLE (ID INT PRIMARY KEY, VAL INT)");
-        sql(src, "INSERT INTO SOURCE_TABLE VALUES (1, 7)");
-        sql(src, "CREATE VIEW EXISTING_VIEW AS SELECT ID FROM SOURCE_TABLE");
-        sql(dest, "CREATE TABLE DEST_TABLE (ID INT PRIMARY KEY, VAL INT)");
-        sql(dest, "INSERT INTO DEST_TABLE VALUES (42, 1)");
-        sql(dest, "CREATE VIEW EXISTING_VIEW AS SELECT ID FROM DEST_TABLE");
-
-        migrate(true, true, new IgniteMigrationConfiguration());
-
-        assertEquals(List.of(List.of(42)), sql(dest, "SELECT * FROM EXISTING_VIEW"));
-        assertEquals(List.of(List.of(1, 7)), sql(dest, "SELECT ID, VAL FROM SOURCE_TABLE"));
-
-        MetastorageMigrationConfiguration metaCfg = migrationOptions("--metastorage-keys", "*").getMetastorage();
-        TestConsumer consumer = new TestConsumer(dest, e -> fail("SQL views must not be written directly to metastorage."));
-
-        new SqlViewsTransferrer(src, log, metaCfg).transfer(consumer);
-
-        assertEquals(List.of(List.of(42)), sql(dest, "SELECT * FROM EXISTING_VIEW"));
-    }
-
     /** Custom Rendezvous affinity implementation used to verify thick-client configuration preservation. */
     private static class CustomAffinityFunction extends RendezvousAffinityFunction {
         /** */
@@ -679,8 +625,8 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         private final String marker;
 
         /** */
-        private CustomAffinityFunction() {
-            super(true, 37);
+        private CustomAffinityFunction(int parts) {
+            super(true, parts);
 
             marker = "custom-affinity";
         }

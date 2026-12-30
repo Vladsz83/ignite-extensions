@@ -29,7 +29,7 @@ import org.junit.runners.Suite;
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
     IgniteToIgniteMigrationCommandLineTest.class,
-    IgniteToIgniteMigrationXmlConfigTest.class,
+    IgniteToIgniteMigrationEndpointTest.class,
     CacheConfigurationMigrationTest.class,
     CacheDataMigrationTest.class,
     DataStructuresMigrationTest.class,

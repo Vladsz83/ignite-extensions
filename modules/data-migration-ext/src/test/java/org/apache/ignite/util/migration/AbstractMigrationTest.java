@@ -65,6 +65,7 @@ import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.events.EventType.EVT_CACHE_QUERY_OBJECT_READ;
 import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_JVM_PID;
+import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.testframework.GridTestUtils.runMultiThreaded;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
@@ -188,12 +189,12 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
         }
     }
 
-    /** Starts one server per cluster to speed up tests that do not require multiple owners or backups. */
-    protected void startClusters() throws Exception {
-        startClusters(1, 1);
-    }
-
-    /** Starts independent clusters concurrently and waits for both starters before teardown can run. */
+    /**
+     * Starts both clusters concurrently. One server per cluster speeds up tests that do not require multiple owners or backups.
+     *
+     * @param srcCnt Number of source servers.
+     * @param destCnt Number of destination servers.
+     */
     protected void startClusters(int srcCnt, int destCnt) throws Exception {
         runMultiThreaded(List.of(() -> src = startCluster(SRC, srcCnt), () -> dest = startCluster(DEST, destCnt)), "cluster-starter");
 
@@ -287,14 +288,29 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
             : ThinClientIgniteMigrationEndpoint.create(new ClientConfiguration().setAddresses(thinAddress(DEST + "-0")));
     }
 
-    /** Runs migration through a configured thick/thin endpoint pair. */
-    protected void migrate(boolean srcThick, boolean destThick, IgniteMigrationConfiguration cfg) throws Exception {
-        migrate(srcThick, destinationEndpoint(destThick), cfg);
-    }
-
     /** Runs migration from the configured source endpoint to the supplied destination. */
     protected void migrate(boolean srcThick, IgniteMigrationConsumer<?> dest, IgniteMigrationConfiguration cfg) throws Exception {
         IgniteToIgniteMigration.start(sourceEndpoint(srcThick), dest, cfg, log);
+    }
+
+    /** @return The migration failure after checking its type and message. */
+    protected Throwable assertMigrationFails(
+        boolean srcThick,
+        IgniteMigrationConsumer<?> dest,
+        IgniteMigrationConfiguration cfg,
+        Class<? extends Throwable> cls,
+        String msg
+    ) {
+        return assertThrows(
+            log,
+            () -> {
+                migrate(srcThick, dest, cfg);
+
+                return null;
+            },
+            cls,
+            msg
+        );
     }
 
     /** Executes SQL against the PUBLIC schema. */
@@ -352,17 +368,12 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
         }
     }
 
-    /** Accepts records while retaining their versions, as a conflict-enabled destination does. */
-    protected static class TestConflictResolver<K, V> extends GridCacheManagerAdapter<K, V>
+    /** Accepts incoming entries and their versions only for user caches. */
+    private static class TestConflictResolver<K, V> extends GridCacheManagerAdapter<K, V>
         implements CacheConflictResolutionManager<K, V>, CacheVersionConflictResolver {
-        /** Public for test plugins in other packages. */
-        public TestConflictResolver() {
-            // No-op.
-        }
-
         /** {@inheritDoc} */
-        @Override public CacheVersionConflictResolver conflictResolver() {
-            return this;
+        @Override public @Nullable CacheVersionConflictResolver conflictResolver() {
+            return cctx.userCache() ? this : null;
         }
 
         /** {@inheritDoc} */
@@ -389,7 +400,7 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
 
         /** {@inheritDoc} */
         @Override public <T> T createComponent(PluginContext ctx, Class<T> cls) {
-            return cls == CacheConflictResolutionManager.class ? (T)new TestConflictResolver<Object, Object>() : null;
+            return cls == CacheConflictResolutionManager.class ? cls.cast(new TestConflictResolver<>()) : null;
         }
     }
 

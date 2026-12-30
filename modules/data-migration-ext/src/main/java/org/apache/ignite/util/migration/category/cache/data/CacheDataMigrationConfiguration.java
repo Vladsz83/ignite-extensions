@@ -79,7 +79,7 @@ public class CacheDataMigrationConfiguration {
         this.streamer = streamer;
     }
 
-    /** Checks the worker and queue limits after CLI parsing. */
+    /** Checks batch size, worker counts, queue capacity and rate limits. */
     public void validate() {
         A.ensure(batchSize > 0, "--cache-data-batch-size must be positive.");
         A.ensure(readThreads > 0, "--cache-data-read-threads must be positive.");

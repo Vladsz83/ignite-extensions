@@ -78,7 +78,7 @@ public class BinaryMetadataTransferrer extends AbstractCategoryTransferrer<Ignit
         return "binary metadata [name='" + metadata.typeName() + "', typeId=" + metadata.typeId() + "]";
     }
 
-    /** Waits for accepted metadata writes on each destination server before cache creation. */
+    /** Waits for pending metadata writes on each destination server. */
     private static final class AwaitMetadataWrites implements IgniteRunnable {
         /** */
         private static final long serialVersionUID = 0L;

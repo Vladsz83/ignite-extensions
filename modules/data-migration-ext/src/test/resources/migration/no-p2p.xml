@@ -21,6 +21,7 @@
     <bean class="org.apache.ignite.configuration.IgniteConfiguration">
 
         <property name="peerClassLoadingEnabled" value="false"/>
+
         <property name="discoverySpi">
             <bean class="org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi">
                 <property name="ipFinder">
