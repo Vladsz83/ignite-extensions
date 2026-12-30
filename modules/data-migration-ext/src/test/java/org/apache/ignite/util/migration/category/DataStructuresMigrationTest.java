@@ -22,7 +22,6 @@ import org.apache.ignite.IgniteLock;
 import org.apache.ignite.IgniteQueue;
 import org.apache.ignite.IgniteSemaphore;
 import org.apache.ignite.IgniteSet;
-import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.CollectionConfiguration;
 import org.apache.ignite.internal.processors.cache.CacheConflictResolutionManager;
 import org.apache.ignite.internal.processors.cache.CacheType;
@@ -47,7 +46,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
 
         startClusters();
 
-        src.createCache(new CacheConfiguration<Integer, String>("user-cache")).put(1, "value");
+        src.createCache(smallCache("user-cache")).put(1, "value");
         src.atomicLong("counter", 42, true);
 
         GridCacheVersion srcVer = row(src, "user-cache", 1).get2();
@@ -126,8 +125,8 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         src.atomicLong("counter", 42, true);
         dest.atomicLong("counter", 99, true);
 
-        src.createCache(new CacheConfiguration<Integer, String>("user-cache")).put(1, "source");
-        dest.createCache(new CacheConfiguration<Integer, String>("user-cache")).put(1, "destination");
+        src.createCache(smallCache("user-cache")).put(1, "source");
+        dest.createCache(smallCache("user-cache")).put(1, "destination");
 
         IgniteMigrationConfiguration cfg = migrationOptions("--cache-create-if-not-exists", "--cache-data-skip-cdc-info");
 
@@ -246,7 +245,8 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
 
     /** Checks data structure migration with or without DataStreamer. */
     private void checkDataStructures(boolean streamer) throws Exception {
-        startClusters();
+        // The set and queue below request one backup on each cluster.
+        startClusters(2, 2);
 
         src.atomicLong("counter", 42, true);
         src.atomicSequence("sequence", 100, true);

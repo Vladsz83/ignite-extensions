@@ -53,6 +53,46 @@ public class MetastorageMigrationConfiguration {
     /** Lowercase prefixes of excluded keys. */
     private Set<String> excludedPrefixes = Set.of();
 
+    /** @return Comma-separated keys to copy, or {@code *} for all portable keys. */
+    public String getKeys() {
+        return keys;
+    }
+
+    /** @return Comma-separated key prefixes to copy. */
+    public String getPrefixes() {
+        return prefixes;
+    }
+
+    /** @return Comma-separated keys to exclude. */
+    public String getSkipKeys() {
+        return skipKeys;
+    }
+
+    /** @return Comma-separated key prefixes to exclude. */
+    public String getSkipPrefixes() {
+        return skipPrefixes;
+    }
+
+    /** @return Selected keys after preparation, including {@code *} if specified. */
+    public Set<String> getIncludedKeys() {
+        return includedKeys;
+    }
+
+    /** @return Selected key prefixes after preparation. */
+    public Set<String> getIncludedPrefixes() {
+        return includedPrefixes;
+    }
+
+    /** @return Lowercase keys excluded after preparation. */
+    public Set<String> getExcludedKeys() {
+        return excludedKeys;
+    }
+
+    /** @return Lowercase key prefixes excluded after preparation. */
+    public Set<String> getExcludedPrefixes() {
+        return excludedPrefixes;
+    }
+
     /** Parses the selection once before opening either connection. */
     public void prepare() {
         includedKeys = parse(keys);

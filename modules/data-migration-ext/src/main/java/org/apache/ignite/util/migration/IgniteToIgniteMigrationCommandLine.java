@@ -82,16 +82,19 @@ public class IgniteToIgniteMigrationCommandLine {
 
     /** Opens both endpoint configurations and runs the migration while their Spring contexts are available. */
     private static void migrate(IgniteMigrationConfiguration cfg) throws Exception {
-        String srcPath = cfg.srcClientNodeConfig != null ? cfg.srcClientNodeConfig : cfg.srcThinConfig;
-        String destPath = cfg.destClientNodeConfig != null ? cfg.destClientNodeConfig : cfg.destThinConfig;
+        String srcNodePath = cfg.getSrcClientNodeConfig();
+        String destNodePath = cfg.getDestClientNodeConfig();
+        String srcPath = srcNodePath != null ? srcNodePath : cfg.getSrcThinConfig();
+        String destPath = destNodePath != null ? destNodePath : cfg.getDestThinConfig();
+        String destCls = cfg.getDestination();
 
         try (GenericApplicationContext srcCtx = context(srcPath); GenericApplicationContext destCtx = context(destPath)) {
-            IgniteConfiguration srcCfg = cfg.srcClientNodeConfig != null ? nodeConfiguration(srcCtx, "source") : null;
-            IgniteConfiguration destCfg = cfg.destClientNodeConfig != null ? nodeConfiguration(destCtx, "destination") : null;
+            IgniteConfiguration srcCfg = srcNodePath != null ? nodeConfiguration(srcCtx, "source") : null;
+            IgniteConfiguration destCfg = destNodePath != null ? nodeConfiguration(destCtx, "destination") : null;
 
-            ClientConfiguration srcClientCfg = srcCfg == null ? thinConfiguration(cfg.srcThin, "src", srcCtx) : null;
-            ClientConfiguration destClientCfg = destCfg == null && cfg.destination == null
-                ? thinConfiguration(cfg.destThin, "dest", destCtx) : null;
+            ClientConfiguration srcClientCfg = srcCfg == null ? thinConfiguration(cfg.getSrcThin(), "src", srcCtx) : null;
+            ClientConfiguration destClientCfg = destCfg == null && destCls == null
+                ? thinConfiguration(cfg.getDestThin(), "dest", destCtx) : null;
 
             if (srcCfg != null)
                 U.initWorkDir(srcCfg);
@@ -111,7 +114,7 @@ public class IgniteToIgniteMigrationCommandLine {
             configureCacheConfigurationTransformer(cfg, destCfg, log);
 
             IgniteMigrationOrigin<?> src = igniteEndpoint("Source", srcCfg, srcClientCfg, log);
-            IgniteMigrationConsumer<?> dest = destinationEndpoint(cfg.destination, destCfg, destClientCfg, log);
+            IgniteMigrationConsumer<?> dest = destinationEndpoint(destCls, destCfg, destClientCfg, log);
 
             IgniteToIgniteMigration.start(src, dest, cfg, log);
         }
@@ -169,18 +172,18 @@ public class IgniteToIgniteMigrationCommandLine {
         IgniteMigrationConfiguration cfg = fillArgument(new IgniteMigrationConfiguration(),
             (fld, pos) -> parser.get(pos), (fld, name) -> parser.getProvided(name));
 
-        A.ensure(cfg.cacheConfigTransformerParameters == null || cfg.cacheConfigTransformer != null,
+        A.ensure(cfg.getCacheConfigTransformerParameters() == null || cfg.getCacheConfigTransformer() != null,
             "Transformer parameters require '--cache-config-transformer'.");
 
-        boolean useStreamer = cfg.cacheData.useDataStreamer();
+        boolean useStreamer = cfg.getCacheData().isUseDataStreamer();
 
         if (useStreamer)
-            A.ensure(cfg.destClientNodeConfig != null, "DataStreamer requires '--dest-client-node-config'.");
+            A.ensure(cfg.getDestClientNodeConfig() != null, "DataStreamer requires '--dest-client-node-config'.");
 
-        cfg.cache.prepare();
-        cfg.cacheData.validate();
-        cfg.streamer.validate(useStreamer, cfg.overwriteDataStructures);
-        cfg.metastorage.prepare();
+        cfg.getCache().prepare();
+        cfg.getCacheData().validate();
+        cfg.getStreamer().validate(useStreamer, cfg.isOverwriteDataStructures());
+        cfg.getMetastorage().prepare();
 
         return cfg;
     }
@@ -217,7 +220,7 @@ public class IgniteToIgniteMigrationCommandLine {
         IgniteConfiguration destCfg,
         IgniteLogger log
     ) throws Exception {
-        String cls = cfg.cacheConfigTransformer;
+        String cls = cfg.getCacheConfigTransformer();
 
         if (cls == null)
             return;
@@ -226,7 +229,7 @@ public class IgniteToIgniteMigrationCommandLine {
 
         Map<String, String> params = new HashMap<>();
 
-        String transformerParams = cfg.cacheConfigTransformerParameters;
+        String transformerParams = cfg.getCacheConfigTransformerParameters();
 
         if (transformerParams != null) {
             for (String param : transformerParams.split(",", -1)) {
@@ -241,9 +244,9 @@ public class IgniteToIgniteMigrationCommandLine {
             transformer.getClass().getMethod("configure", Map.class).invoke(transformer, params);
 
         if (transformer instanceof Function fn)
-            cfg.cache.setCacheConfigurationTransformer(fn);
+            cfg.getCache().setCacheConfigurationTransformer(fn);
         else if (transformer instanceof BiFunction fn)
-            cfg.cache.setCacheConfigurationTransformer(cacheCfg -> (CacheConfiguration<?, ?>)fn.apply(destCfg, cacheCfg));
+            cfg.getCache().setCacheConfigurationTransformer(cacheCfg -> (CacheConfiguration<?, ?>)fn.apply(destCfg, cacheCfg));
         else
             throw new IllegalArgumentException("Cache transformer must implement Function or BiFunction.");
 

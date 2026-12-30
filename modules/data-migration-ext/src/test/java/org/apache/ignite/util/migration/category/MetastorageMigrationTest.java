@@ -126,7 +126,7 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
         assertTrue(srcKeys.contains(CLUSTER_ID_TAG_KEY));
         assertTrue(srcKeys.stream().anyMatch(key -> key.startsWith("ignite.internal.sql.view.")));
 
-        MetastorageMigrationConfiguration cfg = metastorageOptions("--metastorage-keys", "*");
+        MetastorageMigrationConfiguration cfg = migrationOptions("--metastorage-keys", "*").getMetastorage();
         Set<String> transferred = new HashSet<>();
         TestConsumer consumer = new TestConsumer(transferred, e -> transferred.add((String)((Map.Entry<?, ?>)e).getKey()));
 
@@ -138,8 +138,11 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
 
         assertEquals(srcKeys, transferred);
 
-        cfg = metastorageOptions("--metastorage-keys", "*", "--metastorage-skip-keys", "migration.first",
-            "--metastorage-skip-prefixes", "migration.second");
+        cfg = migrationOptions(
+            "--metastorage-keys", "*",
+            "--metastorage-skip-keys", "migration.first",
+            "--metastorage-skip-prefixes", "migration.second"
+        ).getMetastorage();
 
         transferred.clear();
 

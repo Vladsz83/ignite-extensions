@@ -152,7 +152,7 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
             if (toClear.isEmpty())
                 return;
 
-            if (DataStructuresTransferrer.this.mCfg.useDataStreamer()) {
+            if (DataStructuresTransferrer.this.mCfg.isUseDataStreamer()) {
                 for (CacheConfigurationMigrationEntity cache : caches)
                     streamer((IgniteEx)dest.origin(), cache.configuration().getName());
             }

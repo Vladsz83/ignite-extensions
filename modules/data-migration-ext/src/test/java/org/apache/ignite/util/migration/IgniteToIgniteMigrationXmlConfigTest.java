@@ -19,7 +19,6 @@ package org.apache.ignite.util.migration;
 
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.binary.BinaryObject;
-import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
@@ -59,10 +58,10 @@ public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest 
     public void testBinaryMetadataWithoutPeerClassLoading() throws Exception {
         noDestP2p = true;
 
-        startClusters();
+        // Use one source server to speed up the test: both destination servers still register metadata without peer class loading.
+        startClusters(1, 2);
 
-        src.createCache(new CacheConfiguration<Integer, Object>("binary-no-p2p"))
-            .put(1, src.binary().builder("migration.NoP2pType").setField("field", 42).build());
+        src.createCache(smallCache("binary-no-p2p")).put(1, src.binary().builder("migration.NoP2pType").setField("field", 42).build());
 
         assertEquals(0, IgniteToIgniteMigrationCommandLine.run(
             "--src-client-node-config", "migration/source.xml",
@@ -147,7 +146,7 @@ public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest 
                     "Source and destination must be different clusters."
                 );
 
-                assertEquals(CLUSTER_NODES, src.cluster().nodes().size());
+                assertEquals(1, src.cluster().nodes().size());
             }
         }
     }

@@ -89,14 +89,14 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     public void testValidOptions() {
         IgniteMigrationConfiguration cfg = migrationOptions();
 
-        assertEquals(1, cfg.cacheData.batchSize());
-        assertEquals(1, cfg.cacheData.readThreads());
-        assertEquals(1, cfg.cacheData.writeThreads());
-        assertEquals(64, cfg.cacheData.queueCapacity());
-        assertFalse(cfg.skipDataStructures);
-        assertFalse(cfg.skipBinaryMetadata);
-        assertFalse(cfg.skipMappings);
-        assertFalse(cfg.cache.skipCacheCreation());
+        assertEquals(1, cfg.getCacheData().getBatchSize());
+        assertEquals(1, cfg.getCacheData().getReadThreads());
+        assertEquals(1, cfg.getCacheData().getWriteThreads());
+        assertEquals(64, cfg.getCacheData().getQueueCapacity());
+        assertFalse(cfg.isSkipDataStructures());
+        assertFalse(cfg.isSkipBinaryMetadata());
+        assertFalse(cfg.isSkipMappings());
+        assertFalse(cfg.getCache().isSkipCreation());
 
         cfg = parse(
             "--src-thin", "127.0.0.1:10800,127.0.0.1:10801", "--dest-thin-config", "dest-thin.xml",
@@ -105,15 +105,15 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
             "--cache-create-if-not-exists", "--cache-data-read-threads", "3"
         );
 
-        assertTrue(cfg.skipBinaryMetadata);
-        assertTrue(cfg.skipMappings);
-        assertTrue(cfg.cacheData.skipExpireTime());
-        assertTrue(cfg.cacheData.skipCdcInfo());
-        assertTrue(cfg.skipDataStructures);
-        assertTrue(cfg.cache.skipCacheCreation());
-        assertTrue(cfg.cache.createCacheIfNotExists());
-        assertTrue(cfg.cache.skipCacheConfigEnrichment());
-        assertEquals(3, cfg.cacheData.readThreads());
+        assertTrue(cfg.isSkipBinaryMetadata());
+        assertTrue(cfg.isSkipMappings());
+        assertTrue(cfg.getCacheData().isSkipExpireTime());
+        assertTrue(cfg.getCacheData().isSkipCdcInfo());
+        assertTrue(cfg.isSkipDataStructures());
+        assertTrue(cfg.getCache().isSkipCreation());
+        assertTrue(cfg.getCache().isCreateIfNotExists());
+        assertTrue(cfg.getCache().isSkipEnrichment());
+        assertEquals(3, cfg.getCacheData().getReadThreads());
     }
 
     /** Tests that a new streamer receives the configured buffer sizes, timeout and overwrite policy. */
@@ -121,7 +121,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     public void testDataStreamerSettings() throws Exception {
         startClusters();
 
-        dest.createCache(new CacheConfiguration<>("streamer-settings"));
+        dest.createCache(smallCache("streamer-settings"));
 
         IgniteMigrationConfiguration cfg = parse(
             "--src-thin", "src:10800", "--dest-client-node-config", "dest.xml", "--cache-data-use-data-streamer",
@@ -131,7 +131,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         );
 
         try (IgniteDataStreamer<Object, Object> streamer = dest.dataStreamer("streamer-settings")) {
-            cfg.streamer.applyTo(streamer);
+            cfg.getStreamer().applyTo(streamer);
 
             assertEquals(7, streamer.perNodeBufferSize());
             assertEquals(3, streamer.perNodeParallelOperations());
@@ -147,7 +147,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     public void testMigrateSelectedData() throws Exception {
         startClusters();
 
-        src.createCache(new CacheConfiguration<Integer, String>("selected")).put(1, "value");
+        src.createCache(smallCache("selected")).put(1, "value");
         src.atomicLong("counter", 42, true);
         src.context().distributedMetastorage().write("app.key", "exact");
         src.context().distributedMetastorage().write("config.key", "prefix");
@@ -176,7 +176,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     public void testMigrateWithDataStreamerAndRenamer() throws Exception {
         startClusters();
 
-        src.createCache(new CacheConfiguration<Integer, String>("cli")).put(1, "value");
+        src.createCache(smallCache("cli")).put(1, "value");
 
         assertEquals(0, IgniteToIgniteMigrationCommandLine.run(
             "--src-client-node-config", getClass().getResource("/migration/source.xml").toExternalForm(),
@@ -194,7 +194,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     public void testBiCacheConfigurationTransformer() throws Exception {
         startClusters();
 
-        src.createCache(new CacheConfiguration<Integer, String>("thin-bi-function")).put(1, "value");
+        src.createCache(smallCache("thin-bi-function")).put(1, "value");
 
         assertEquals(0, IgniteToIgniteMigrationCommandLine.run(
             "--src-thin", thinAddress(SRC + "-0"), "--dest-thin", thinAddress(DEST + "-0"),
@@ -209,7 +209,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     public void testCustomDestination() throws Exception {
         startClusters();
 
-        CacheConfiguration<Integer, String> cfg = new CacheConfiguration<Integer, String>("custom-destination").setGroupName("grp1");
+        CacheConfiguration<Object, Object> cfg = smallCache("custom-destination").setGroupName("grp1");
 
         src.createCache(cfg).put(1, "value");
         dest.createCache(new CacheConfiguration<>(cfg));
