@@ -74,6 +74,7 @@ import static org.apache.ignite.internal.util.typedef.X.hasCause;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.testframework.GridTestUtils.cartesianProduct;
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assume.assumeTrue;
 
@@ -169,7 +170,8 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
                 onEntry.run();
         });
 
-        IgniteMigrationConfiguration cfg = migrationOptions("--cache-data-read-threads", "2", "--cache-data-queue-capacity", "1");
+        IgniteMigrationConfiguration cfg = migrationOptions("--cache-data-read-threads", "2", "--cache-data-write-threads", "1",
+            "--cache-data-queue-capacity", "1", "--cache-data-batch-size", "1");
 
         IgniteException err = assertThrows(IgniteException.class, () -> migrate(srcThick, receiver, cfg));
 
@@ -232,7 +234,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         // Run in memory to speed up the test: partition scheduling depends on affinity and source client type, not persistence.
         assumeTrue(srcInMem && destInMem);
 
-        // Both clusters need separate primary and backup owners.
+        // Keep two servers per cluster: a single server cannot exercise primary and backup placement.
         startClusters(2, 2);
 
         int thinChunkSize = ThinClientCacheDataTransferrer.PARTITION_TASK_CHUNK_SIZE;
@@ -282,7 +284,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
     /** Tests that binary schemas and available entry metadata survive migration across cache atomicity modes. */
     @Test
     public void testBinaryMetadataExpiryAndVersions() throws Exception {
-        // Keep primary and backup replicas in every storage mode to exercise metadata propagation.
+        // Keep two servers per cluster to exercise metadata propagation to backups in every storage mode.
         startClusters(2, 2);
 
         for (CacheAtomicityMode mode : CacheAtomicityMode.values()) {
@@ -326,7 +328,8 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
                             expiryDiff < TimeUnit.SECONDS.toMillis(1));
                     }
 
-                    assertEquals(srcRow.get2(), destRow.get2());
+                    // Transactional caches can store the source version directly rather than as a separate replication version.
+                    assertEquals(srcRow.get2(), destRow.get2().conflictVersion());
                 }
             }
         }
@@ -352,11 +355,16 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         IgniteCache<Integer, String> cache = src.createCache(smallCache("rate-limited"));
 
-        for (int key = 0; key < 4; key++)
+        int entriesPerSec = 4;
+        String limit = Integer.toString(entriesPerSec);
+
+        for (int key = 0; key < entriesPerSec; key++)
             cache.put(key, "value-" + key);
 
-        IgniteMigrationConfiguration mCfg = migrationOptions("--cache-data-read-limit-in-sec", "4", "--cache-data-write-limit-in-sec", "4",
-            "--cache-data-skip-cdc-info");
+        IgniteMigrationConfiguration mCfg = migrationOptions(
+            "--cache-data-read-limit-in-sec", limit, "--cache-data-write-limit-in-sec", limit,
+            "--cache-data-batch-size", "1", "--cache-data-skip-cdc-info"
+        );
 
         long start = System.nanoTime();
 
@@ -364,8 +372,9 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
 
-        assertTrue("Rate limits should throttle the transfer [elapsedMs=" + elapsedMs + ']', elapsedMs >= 500);
-        assertEquals(4, dest.cache("rate-limited").size());
+        // Transfer one second's worth of entries, allowing half a second for the initial burst.
+        assertTrue("Rate limits should throttle the transfer [elapsedMs=" + elapsedMs + ']', elapsedMs >= TimeUnit.SECONDS.toMillis(1) / 2);
+        assertEquals(entriesPerSec, dest.cache("rate-limited").size());
     }
 
     /** Tests that skipping entry metadata preserves the default expiry policy and assigns new destination versions. */
@@ -375,7 +384,6 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         assumeTrue(srcInMem && destInMem);
 
         startClusters();
-        setDataCenterId(src, (byte)1);
 
         IgniteCache<Integer, String> cache = src.createCache(smallCache("skip-expiry"));
 
@@ -406,9 +414,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
             assertTrue("Source entry should have expiry [key=" + key + ']', srcRow.get1() > System.currentTimeMillis());
             assertEquals("Destination entry should have no expiry [key=" + key + ']', 0L, (long)destRow.get1());
-
-            assertEquals(1, srcRow.get2().dataCenterId());
-            assertEquals(0, destRow.get2().dataCenterId());
+            assertNull(destRow.get2().otherClusterVersion());
         }
     }
 
@@ -420,7 +426,9 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         assumeTrue(srcThick && srcInMem && destInMem);
 
         startClusters();
-        setDataCenterId(src, (byte)1);
+
+        // A thick destination uses putAllConflict to preserve expiry even when it generates a local version.
+        setDataCenterId(src, dcId(SRC));
 
         for (boolean skipVer : List.of(true, false)) {
             String name = skipVer ? "preserve-expiry" : "preserve-version";
@@ -433,13 +441,15 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             T2<Long, GridCacheVersion> from = row(src, name, 1);
             T2<Long, GridCacheVersion> to = row(dest, name, 1);
 
-            assertEquals(1, from.get2().dataCenterId());
-            assertEquals(skipVer ? 0 : 1, to.get2().dataCenterId());
+            GridCacheVersion ver = to.get2().conflictVersion();
 
-            if (skipVer)
+            if (skipVer) {
+                assertNotEquals(from.get2().dataCenterId(), ver.dataCenterId());
                 assertTrue(Math.abs(from.get1() - to.get1()) < TimeUnit.SECONDS.toMillis(1));
+            }
             else {
-                assertEquals(from.get2(), to.get2());
+                assertEquals(from.get2(), ver);
+                assertEquals(from.get2().dataCenterId(), ver.dataCenterId());
                 assertEquals(0L, (long)to.get1());
             }
         }

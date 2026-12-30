@@ -28,6 +28,10 @@ import org.apache.ignite.util.migration.endpoint.ThickClientIgniteMigrationEndpo
 import org.junit.Test;
 
 import static org.apache.ignite.util.migration.IgniteToIgniteMigrationCommandLine.parse;
+import static org.apache.ignite.util.migration.category.cache.data.CacheDataMigrationConfiguration.DFLT_BATCH_SIZE;
+import static org.apache.ignite.util.migration.category.cache.data.CacheDataMigrationConfiguration.DFLT_QUEUE_CAPACITY;
+import static org.apache.ignite.util.migration.category.cache.data.CacheDataMigrationConfiguration.DFLT_READ_THREADS;
+import static org.apache.ignite.util.migration.category.cache.data.CacheDataMigrationConfiguration.DFLT_WRITE_THREADS;
 import static org.junit.Assert.assertThrows;
 
 /** */
@@ -89,20 +93,22 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     public void testValidOptions() {
         IgniteMigrationConfiguration cfg = migrationOptions();
 
-        assertEquals(1, cfg.getCacheData().getBatchSize());
-        assertEquals(1, cfg.getCacheData().getReadThreads());
-        assertEquals(1, cfg.getCacheData().getWriteThreads());
-        assertEquals(64, cfg.getCacheData().getQueueCapacity());
+        assertEquals(DFLT_BATCH_SIZE, cfg.getCacheData().getBatchSize());
+        assertEquals(DFLT_READ_THREADS, cfg.getCacheData().getReadThreads());
+        assertEquals(DFLT_WRITE_THREADS, cfg.getCacheData().getWriteThreads());
+        assertEquals(DFLT_QUEUE_CAPACITY, cfg.getCacheData().getQueueCapacity());
         assertFalse(cfg.isSkipDataStructures());
         assertFalse(cfg.isSkipBinaryMetadata());
         assertFalse(cfg.isSkipMappings());
         assertFalse(cfg.getCache().isSkipCreation());
 
+        int readThreads = DFLT_READ_THREADS + 1;
+
         cfg = parse(
             "--src-thin", "127.0.0.1:10800,127.0.0.1:10801", "--dest-thin-config", "dest-thin.xml",
             "--skip-binary-metadata", "--skip-mappings", "--cache-data-skip-expire-time", "--cache-data-skip-cdc-info",
             "--skip-data-structures", "--cache-skip-creation", "--cache-skip-enrichment",
-            "--cache-create-if-not-exists", "--cache-data-read-threads", "3"
+            "--cache-create-if-not-exists", "--cache-data-read-threads", Integer.toString(readThreads)
         );
 
         assertTrue(cfg.isSkipBinaryMetadata());
@@ -113,7 +119,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         assertTrue(cfg.getCache().isSkipCreation());
         assertTrue(cfg.getCache().isCreateIfNotExists());
         assertTrue(cfg.getCache().isSkipEnrichment());
-        assertEquals(3, cfg.getCacheData().getReadThreads());
+        assertEquals(readThreads, cfg.getCacheData().getReadThreads());
     }
 
     /** Tests that a new streamer receives the configured buffer sizes, timeout and overwrite policy. */
@@ -123,21 +129,28 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
 
         dest.createCache(smallCache("streamer-settings"));
 
+        int nodeBufSize = 7;
+        int parallelOps = 3;
+        int threadBufSize = 5;
+        int timeout = 5_000;
+        int flushFreq = 200;
+
         IgniteMigrationConfiguration cfg = parse(
             "--src-thin", "src:10800", "--dest-client-node-config", "dest.xml", "--cache-data-use-data-streamer",
-            "--streamer-allow-overwrite", "--streamer-per-node-buffer-size", "7", "--streamer-timeout", "5000",
-            "--streamer-per-node-parallel-operations", "3", "--streamer-per-thread-buffer-size", "5",
-            "--streamer-auto-flush-frequency", "200"
+            "--streamer-allow-overwrite", "--streamer-per-node-buffer-size", Integer.toString(nodeBufSize),
+            "--streamer-per-node-parallel-operations", Integer.toString(parallelOps),
+            "--streamer-per-thread-buffer-size", Integer.toString(threadBufSize),
+            "--streamer-timeout", Integer.toString(timeout), "--streamer-auto-flush-frequency", Integer.toString(flushFreq)
         );
 
         try (IgniteDataStreamer<Object, Object> streamer = dest.dataStreamer("streamer-settings")) {
             cfg.getStreamer().applyTo(streamer);
 
-            assertEquals(7, streamer.perNodeBufferSize());
-            assertEquals(3, streamer.perNodeParallelOperations());
-            assertEquals(5, streamer.perThreadBufferSize());
-            assertEquals(5000, streamer.timeout());
-            assertEquals(200, streamer.autoFlushFrequency());
+            assertEquals(nodeBufSize, streamer.perNodeBufferSize());
+            assertEquals(parallelOps, streamer.perNodeParallelOperations());
+            assertEquals(threadBufSize, streamer.perThreadBufferSize());
+            assertEquals(timeout, streamer.timeout());
+            assertEquals(flushFreq, streamer.autoFlushFrequency());
             assertTrue(streamer.allowOverwrite());
         }
     }

@@ -11,8 +11,9 @@ mvn clean install -f modules/data-migration-ext -Pcheckstyle,extension-release,s
 ls modules/data-migration-ext/target/data-migration-ext-bin.zip
 ```
 
-The ZIP contains the launcher, extension JAR, and example endpoint configurations. Use an Ignite installation with a matching
-version; Ignite supplies the core and Spring libraries.
+The ZIP contains the launcher, extension JAR, and sample XML files for source and destination connections.
+Migration options are passed on the command line. The launcher requires a matching Ignite installation with
+`ignite-core`, `ignite-control-utility`, and `ignite-spring`.
 
 Set `IGNITE_HOME` to the root of that installation. In the Ignite home directory, unpack and install the extension:
 

@@ -48,7 +48,7 @@ import static org.apache.ignite.internal.MarshallerPlatformIds.JAVA_ID;
 /** Transfers cache data using thin-client. */
 public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteClient> {
     /** Consecutive partition tasks per cache before rotating to the next cache. */
-    private static final int PARTITION_TASK_CHUNK_SIZE = 32;
+    public static final int PARTITION_TASK_CHUNK_SIZE = 32;
 
     /** Whether binary metadata creation is disabled. */
     private final boolean skipBinaryMeta;
@@ -100,7 +100,7 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
             "cannot be preserved.");
 
         info("Prepared thin-client scan tasks [tasks=" + scanScheduler.taskCnt + ", configuredReaders=" +
-            configuration().readThreads() + "].");
+            configuration().getReadThreads() + "].");
     }
 
     /** {@inheritDoc} */

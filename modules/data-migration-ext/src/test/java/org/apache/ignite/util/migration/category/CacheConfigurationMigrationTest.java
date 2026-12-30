@@ -279,7 +279,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
     /** Tests that both client types preserve supported cache settings, including affinity and query entities. */
     @Test
     public void testCacheConfigurationIsPreserved() throws Exception {
-        // Exercise the configured affinity and backup placement on multiple servers.
+        // Keep two servers per cluster to exercise affinity and backup placement on different nodes.
         startClusters(2, 2);
 
         // Thin migration only supports the standard Rendezvous affinity function.
@@ -361,15 +361,19 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
     /** Tests that a transformer can skip caches, rename them and change affinity without losing source partitions. */
     @Test
     public void testCacheConfigurationTransformers() throws Exception {
-        // A replicated source and partitioned destination need distinct owners to exercise redistribution.
+        // Keep two servers per cluster to exercise redistribution from a replicated cache to a partitioned cache.
         startClusters(2, 2);
+
+        int srcParts = 64;
+        int destParts = srcParts / 2;
+        int backups = 2;
 
         IgniteCache<Integer, String> cache = src.createCache(new CacheConfiguration<Integer, String>("replicated")
             .setCacheMode(CacheMode.REPLICATED)
-            .setAffinity(new RendezvousAffinityFunction(false, 64)));
+            .setAffinity(new RendezvousAffinityFunction(false, srcParts)));
 
         // A scan scheduled with the transformed partition count would miss this key.
-        int key = partitionKeys(cache, 63, 1, 0).get(0);
+        int key = partitionKeys(cache, srcParts - 1, 1, 0).get(0);
 
         cache.put(key, "value");
         src.createCache(smallCache("ignored")).put(1, "ignored");
@@ -385,8 +389,8 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
             return cfg.setName("partitioned")
                 .setCacheMode(CacheMode.PARTITIONED)
-                .setBackups(2)
-                .setAffinity(new RendezvousAffinityFunction(false, 32));
+                .setBackups(backups)
+                .setAffinity(new RendezvousAffinityFunction(false, destParts));
         });
 
         migrate(srcThick, destThick, mCfg);
@@ -404,8 +408,8 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         RendezvousAffinityFunction destAff = (RendezvousAffinityFunction)destCfg.getAffinity();
 
         assertEquals(CacheMode.PARTITIONED, destCfg.getCacheMode());
-        assertEquals(2, destCfg.getBackups());
-        assertEquals(32, destAff.getPartitions());
+        assertEquals(backups, destCfg.getBackups());
+        assertEquals(destParts, destAff.getPartitions());
         assertFalse(destAff.isExcludeNeighbors());
     }
 

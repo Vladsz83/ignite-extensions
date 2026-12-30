@@ -188,7 +188,7 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
         }
     }
 
-    /** Starts one server per cluster to avoid extra JVMs when the test does not depend on partition ownership or backups. */
+    /** Starts one server per cluster to speed up tests that do not require multiple owners or backups. */
     protected void startClusters() throws Exception {
         startClusters(1, 1);
     }
@@ -302,14 +302,14 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
         return node.context().query().querySqlFields(new SqlFieldsQuery(sql).setSchema("PUBLIC"), false).getAll();
     }
 
-    /** Reads the stored expiry and conflict version on the primary without triggering the cache's access expiry policy. */
+    /** Reads the stored expiry and entry version on the primary without triggering the cache's access expiry policy. */
     protected static T2<Long, GridCacheVersion> row(IgniteEx node, String name, Object key) {
         return node.compute().affinityCall(name, key, () -> {
             GridCacheContext<?, ?> ctx = ((IgniteEx)Ignition.localIgnite()).cachex(name).context();
 
             CacheDataRow row = ctx.offheap().read(ctx, ctx.toCacheKeyObject(key));
 
-            return new T2<>(row.expireTime(), row.version().conflictVersion());
+            return new T2<>(row.expireTime(), row.version());
         });
     }
 
@@ -329,7 +329,7 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
         return IgniteToIgniteMigrationCommandLine.parse(F.concat(DEFAULT_CONNECTION_ARGS, args));
     }
 
-    /** Uses a small affinity partition count so tests with a handful of entries do not scan hundreds of empty partitions. */
+    /** Speeds up tests with few entries by reducing the number of empty partitions to scan. */
     protected static <K, V> CacheConfiguration<K, V> smallCache(String name) {
         return new CacheConfiguration<K, V>(name).setAffinity(new RendezvousAffinityFunction(false, 16));
     }

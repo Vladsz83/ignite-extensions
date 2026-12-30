@@ -56,7 +56,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         migrate(true, true, cfg);
 
         assertEquals("value", dest.cache("user-cache").get(1));
-        assertEquals(srcVer, row(dest, "user-cache", 1).get2());
+        assertEquals(srcVer, row(dest, "user-cache", 1).get2().conflictVersion());
         assertTrue(dest.cachex("user-cache").context().conflictNeedResolve());
         assertEquals(42, dest.atomicLong("counter", 0, false).get());
 
@@ -245,7 +245,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
 
     /** Checks data structure migration with or without DataStreamer. */
     private void checkDataStructures(boolean streamer) throws Exception {
-        // The set and queue below request one backup on each cluster.
+        // Keep two servers per cluster so the set and queue can each have a backup.
         startClusters(2, 2);
 
         src.atomicLong("counter", 42, true);

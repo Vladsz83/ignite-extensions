@@ -99,7 +99,7 @@ public class TopologyChangeMigrationTest extends AbstractMigrationTest {
 
     /** Pauses the opposite endpoint so that the topology change cannot race the end of the transfer. */
     private void checkTopologyChange(String clusterName, boolean join) throws Exception {
-        // Keep a primary and a backup on each side even after the extra server leaves.
+        // Keep two servers per cluster so each partition still has a primary and a backup after the extra server leaves.
         startClusters(2, 2);
 
         boolean srcChange = SRC.equals(clusterName);
@@ -147,7 +147,9 @@ public class TopologyChangeMigrationTest extends AbstractMigrationTest {
                 CACHE_NAME.equals(req.cacheName()));
         }
 
+        // Use a single reader and writer so other workers cannot bypass the blocked request.
         IgniteMigrationConfiguration cfg = migrationOptions(
+            "--cache-data-read-threads", "1", "--cache-data-write-threads", "1",
             "--cache-data-batch-size", Integer.toString(BATCH_SIZE), "--cache-data-queue-capacity", "1",
             "--cache-data-skip-cdc-info", "--cache-data-skip-expire-time", "--cache-create-if-not-exists"
         );

@@ -83,7 +83,7 @@ public class TypesMigrationTest extends AbstractMigrationTest {
     /** Tests that top-level and nested binary types migrate from caches created through both client APIs. */
     @Test
     public void testDifferentlyCreatedCaches() throws Exception {
-        // Connect through the second source server and verify metadata on both destination servers.
+        // Keep two servers per cluster to connect through the second source server and check metadata on both destination servers.
         startClusters(2, 2);
 
         src.createCache(smallCache(KNOWN_CACHE)).put(1, KNOWN_DATA);
