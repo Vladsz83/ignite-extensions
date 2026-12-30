@@ -205,9 +205,10 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         logProgress();
     }
 
-    /** Reports the counters periodically and after the last streamer has flushed. */
+    /** Logs the number of records read and written. */
     private void logProgress() {
-        info("Migration records [read=" + read.get() + ", written=" + written.get() + "].");
+        if (log.isInfoEnabled())
+            log.info("Migration records [read=" + read.get() + ", written=" + written.get() + "].");
     }
 
     /** The first failure interrupts workers blocked on a queue or a rate limiter. */
