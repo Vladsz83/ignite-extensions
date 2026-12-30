@@ -23,7 +23,6 @@ import org.apache.ignite.Ignition;
 import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.client.ClientCacheConfiguration;
 import org.apache.ignite.client.IgniteClient;
-import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.lang.IgniteCallable;
 import org.apache.ignite.util.migration.AbstractMigrationTest;
@@ -73,8 +72,7 @@ public class TypesMigrationTest extends AbstractMigrationTest {
     public void testWithDisabledTypesMigration() throws Exception {
         startClusters();
 
-        src.createCache(new CacheConfiguration<Integer, CustomData>("skip-metadata"))
-            .put(1, new CustomData("payload", 1, "city"));
+        src.createCache(smallCache("skip-metadata")).put(1, new CustomData("payload", 1, "city"));
 
         migrate(srcThick, destThick, migrationOptions("--skip-binary-metadata", "--skip-mappings"));
 
@@ -85,9 +83,10 @@ public class TypesMigrationTest extends AbstractMigrationTest {
     /** Tests that top-level and nested binary types migrate from caches created through both client APIs. */
     @Test
     public void testDifferentlyCreatedCaches() throws Exception {
-        startClusters();
+        // Connect through the second source server and verify metadata on both destination servers.
+        startClusters(2, 2);
 
-        src.createCache(new CacheConfiguration<Integer, CustomData>(KNOWN_CACHE)).put(1, KNOWN_DATA);
+        src.createCache(smallCache(KNOWN_CACHE)).put(1, KNOWN_DATA);
 
         BinaryObject item = src.binary().builder("migration.ArrayItem").setField("id", 42).build();
 
