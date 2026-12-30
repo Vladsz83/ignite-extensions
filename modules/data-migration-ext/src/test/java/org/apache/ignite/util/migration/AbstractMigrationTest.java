@@ -46,6 +46,7 @@ import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersionConflictContext;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersionedEntryEx;
 import org.apache.ignite.internal.util.GridJavaProcess;
+import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteCallable;
@@ -66,6 +67,11 @@ import static org.apache.ignite.events.EventType.EVT_CACHE_QUERY_OBJECT_READ;
 
 /** Shared cluster fixture and helpers for category-specific migration integration tests. */
 public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
+    /** Connection options for parsing only. The tests supply their own endpoints when invoking the migration. */
+    private static final String[] DEFAULT_CONNECTION_ARGS = {
+        "--src-client-node-config", "migration/source.xml", "--dest-client-node-config", "migration/destination.xml"
+    };
+
     /** Source cluster name prefix. */
     protected static final String SRC = "src";
 
@@ -320,6 +326,11 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
         }
 
         return LOOPBACK_HOST + ':' + grid(nodeName).context().clientListener().port();
+    }
+
+    /** Parses the supplied migration options together with the default connection arguments. */
+    protected static IgniteMigrationConfiguration migrationOptions(String... args) {
+        return IgniteToIgniteMigrationCommandLine.parse(F.concat(DEFAULT_CONNECTION_ARGS, args));
     }
 
     /** Test destination that uses an existing connection and delegates entity checks to the test. */

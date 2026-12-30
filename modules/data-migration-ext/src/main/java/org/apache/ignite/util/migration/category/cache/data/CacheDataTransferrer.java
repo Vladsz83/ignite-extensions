@@ -26,7 +26,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
@@ -38,6 +37,7 @@ import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.internal.processors.cache.CacheType;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
+import org.apache.ignite.internal.processors.cache.IgniteInternalCache;
 import org.apache.ignite.internal.processors.cache.QueryCursorImpl;
 import org.apache.ignite.internal.processors.cache.query.CacheQuery;
 import org.apache.ignite.internal.util.lang.GridCloseableIterator;
@@ -58,9 +58,6 @@ public class CacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteEx>
 
     /** Lazily generated partition tasks. */
     private PartitionTaskScheduler partitionTasks;
-
-    /** Completed partition scans. */
-    private final AtomicInteger completed = new AtomicInteger();
 
     /**
      * @param src Connected source.
@@ -115,10 +112,10 @@ public class CacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteEx>
             if (batch == null)
                 batch = newBatch(cache);
 
-            batch = readEntries(readCursor(origin, cache, task.get2(), configuration().skipExpireTime()), batch, Function.identity());
+            int part = task.get2();
 
-            if (completed.incrementAndGet() == partitionTasks.taskCnt)
-                info("Finished source partition scans [partitions=" + partitionTasks.taskCnt + ", entries=" + entriesRead() + "].");
+            batch = readEntries(cache, part, partitionTasks.taskCnt,
+                () -> readCursor(origin, cache, part, configuration().skipExpireTime()), batch, Function.identity());
 
             if (!batch.isEmpty())
                 pending.put(cache, batch);
@@ -142,15 +139,19 @@ public class CacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteEx>
      */
     @SuppressWarnings("unchecked")
     protected static QueryCursor<CacheMigrationEntry> readCursor(IgniteEx ig, String cache, int part, boolean skipExpireTime) {
-        // Ensures the source cache is open and started before scanning it.
+        IgniteInternalCache<Object, Object> src;
+
         try {
-            ig.context().cache().getOrStartCache(cache);
+            src = ig.context().cache().getOrStartCache(cache);
         }
         catch (IgniteCheckedException e) {
             throw new IgniteException("Failed to open source cache [cache='" + cache + "'].", e);
         }
 
-        GridCacheContext<Object, Object> cCtx = ig.cachex(cache).context();
+        if (src == null)
+            throw new IgniteException("Source cache is not available [cache='" + cache + "'].");
+
+        GridCacheContext<Object, Object> cCtx = src.context();
 
         return new QueryCursorImpl<>(() -> {
             try {
@@ -197,9 +198,6 @@ public class CacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteEx>
         /** Pending tasks in the current bounded window. */
         private final Deque<T2<String, Integer>> ready = new ArrayDeque<>();
 
-        /** Node groups in the current window. */
-        private final List<Deque<T2<String, Integer>>> byNode = new ArrayList<>();
-
         /** Cache index of the next source partition. */
         private int cacheIdx;
 
@@ -209,7 +207,10 @@ public class CacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteEx>
         /** Number of tasks already generated. */
         private int generated;
 
-        /** @param src Source cluster. @param cacheNames Selected cache names. */
+        /**
+         * @param src Source cluster.
+         * @param cacheNames Selected cache names.
+         */
         private PartitionTaskScheduler(IgniteEx src, Collection<String> cacheNames) {
             int cnt = 0;
 
@@ -260,23 +261,16 @@ public class CacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteEx>
                 generated++;
             }
 
-            byNode.clear();
-            byNode.addAll(windowByNode.values());
+            Deque<Deque<T2<String, Integer>>> nodes = new ArrayDeque<>(windowByNode.values());
 
-            boolean added;
+            while (!nodes.isEmpty()) {
+                Deque<T2<String, Integer>> parts = nodes.removeFirst();
 
-            do {
-                added = false;
+                ready.addLast(parts.removeFirst());
 
-                for (Deque<T2<String, Integer>> parts : byNode) {
-                    if (!parts.isEmpty()) {
-                        ready.addLast(parts.removeFirst());
-
-                        added = true;
-                    }
-                }
+                if (!parts.isEmpty())
+                    nodes.addLast(parts);
             }
-            while (added);
         }
     }
 }

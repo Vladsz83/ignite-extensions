@@ -69,21 +69,22 @@ public class IgniteToIgniteMigration {
     ) {
         long start = System.nanoTime();
 
-        mCfg.validate();
-
         ackAsciiLogo(log, mCfg);
 
         try (from; to) {
             Object src = connect(from);
 
-            mCfg.getCacheData().validate(src instanceof IgniteEx);
+            if (src instanceof IgniteEx && mCfg.cacheData.useDataStreamer() && !mCfg.cacheData.skipExpireTime()) {
+                throw new IgniteException("DataStreamer cannot preserve source expiration times. " +
+                    "Use '--cache-data-skip-expire-time' or disable DataStreamer.");
+            }
 
             to.connect();
 
             Object dest = to.origin();
 
             // The migration DataStreamer path also uses IgniteEx cache context for binary and data-structure values.
-            if (mCfg.getCacheData().useDataStreamer() && !(dest instanceof IgniteEx))
+            if (mCfg.cacheData.useDataStreamer() && !(dest instanceof IgniteEx))
                 throw new IgniteException("DataStreamer is configured. It requires an Ignite thick client destination connection.");
 
             if (sameCluster(src, dest))
@@ -125,11 +126,11 @@ public class IgniteToIgniteMigration {
 
         if (log.isInfoEnabled()) {
             log.info("Starting data migration [time=" + System.currentTimeMillis() + "].");
-            log.info("  ^-- Binary metadata transfer is " + (cfg.noBinaryMetadataCreate() ? "disabled" : "enabled"));
-            log.info("  ^-- Type mapping transfer is " + (cfg.noMappingsCreate() ? "disabled" : "enabled"));
-            log.info("  ^-- Expiration time transfer is " + (cfg.getCacheData().skipExpireTime() ? "disabled" : "enabled"));
-            log.info("  ^-- Conflict version transfer is " + (cfg.getCacheData().skipCdcInfo() ? "disabled" : "enabled"));
-            log.info("  ^-- Data structure transfer is " + (cfg.moveDataStructures() ? "enabled" : "disabled"));
+            log.info("  ^-- Binary metadata transfer is " + (cfg.skipBinaryMetadata ? "disabled" : "enabled"));
+            log.info("  ^-- Type mapping transfer is " + (cfg.skipMappings ? "disabled" : "enabled"));
+            log.info("  ^-- Expiration time transfer is " + (cfg.cacheData.skipExpireTime() ? "disabled" : "enabled"));
+            log.info("  ^-- Conflict version transfer is " + (cfg.cacheData.skipCdcInfo() ? "disabled" : "enabled"));
+            log.info("  ^-- Data structure transfer is " + (cfg.skipDataStructures ? "disabled" : "enabled"));
         }
     }
 
@@ -140,18 +141,18 @@ public class IgniteToIgniteMigration {
         IgniteMigrationConfiguration mCfg,
         IgniteLogger log
     ) {
-        if (!mCfg.noBinaryMetadataCreate() && supports(to, IgniteMigrationCategory.BINARY_METADATA, mCfg, log))
+        if (!mCfg.skipBinaryMetadata && supports(to, IgniteMigrationCategory.BINARY_METADATA, mCfg, log))
             new BinaryMetadataTransferrer(src, log).transfer(to);
 
-        if (!mCfg.noMappingsCreate() && supports(to, IgniteMigrationCategory.TYPE_MAPPING, mCfg, log))
+        if (!mCfg.skipMappings && supports(to, IgniteMigrationCategory.TYPE_MAPPING, mCfg, log))
             new TypeMappingsTransferrer(src, log).transfer(to);
 
-        CacheConfigurationsTransferrer cacheCfgTransferrer = new CacheConfigurationsTransferrer(src, mCfg.getCache(), log);
+        CacheConfigurationsTransferrer cacheCfgTransferrer = new CacheConfigurationsTransferrer(src, mCfg.cache, log);
 
         boolean cacheCfgSupported = supports(to, IgniteMigrationCategory.CACHE_CONFIGURATION, mCfg, log);
         boolean cacheEntrySupported = supports(to, IgniteMigrationCategory.CACHE_ENTRY, mCfg, log);
 
-        if (cacheCfgSupported && !mCfg.getCache().noCacheCreate() && to.origin() instanceof IgniteClient) {
+        if (cacheCfgSupported && !mCfg.cache.skipCacheCreation() && to.origin() instanceof IgniteClient) {
             log.warning("Thin destination supports only a subset of cache configuration properties. " +
                 "Unsupported settings, including cache store, interceptor and eviction settings, will not be copied.");
         }
@@ -163,52 +164,38 @@ public class IgniteToIgniteMigration {
 
         List<CacheConfigurationMigrationEntity> preparedCaches = cacheCfgTransferrer.cachesConfigurations();
 
-        if (cacheEntrySupported && !preparedCaches.isEmpty() && !mCfg.getCacheData().skipCdcInfo()) {
-            List<CacheConfigurationMigrationEntity> nonEmptyCaches = new ArrayList<>();
-
-            for (CacheConfigurationMigrationEntity cache : preparedCaches) {
-                if (src.cache(cache.sourceName()).sizeLong(CachePeekMode.PRIMARY) > 0)
-                    nonEmptyCaches.add(cache);
-            }
-
-            if (!nonEmptyCaches.isEmpty() && mCfg.getCacheData().useDataStreamer()) {
-                throw new IgniteException("DataStreamer cannot preserve cache entry conflict versions. " +
-                    "Use '--cache-data-skip-cdc-info' or disable DataStreamer.");
-            }
-
-            if (to.origin() instanceof IgniteEx dest)
-                validateConflictResolvers(dest, nonEmptyCaches);
-        }
+        if (cacheEntrySupported && !mCfg.cacheData.skipCdcInfo() && to.origin() instanceof IgniteEx dest)
+            validateConflictResolvers(src, dest, preparedCaches, mCfg.cacheData.useDataStreamer());
 
         DataStructuresTransferrer structuresTransferrer = null;
 
-        if (mCfg.moveDataStructures() && to.origin() instanceof IgniteEx dest && cacheEntrySupported) {
+        if (!mCfg.skipDataStructures && to.origin() instanceof IgniteEx dest && cacheEntrySupported) {
             if (cacheCfgSupported) {
-                structuresTransferrer = new DataStructuresTransferrer(src, log, mCfg.getCacheData(), mCfg.getCache().noCacheCreate(),
-                    mCfg.overwriteDataStructures());
+                structuresTransferrer = new DataStructuresTransferrer(src, log, mCfg.cacheData, mCfg.cache.skipCacheCreation(),
+                    mCfg.overwriteDataStructures);
 
                 structuresTransferrer.prepare(dest);
             }
             else
                 log.warning("Data structures are not transferred because the destination does not support cache configurations.");
         }
-        else if (mCfg.moveDataStructures() && !(to.origin() instanceof IgniteEx))
+        else if (!mCfg.skipDataStructures && !(to.origin() instanceof IgniteEx))
             log.warning("Data structures are not transferred because the destination is not a thick client node.");
 
         boolean metastorageSupported = supports(to, IgniteMigrationCategory.METASTORAGE_ENTRY, mCfg, log);
 
         if (metastorageSupported)
-            new MetastorageTransferrer(src, log, mCfg.getMetastorage()).transfer(to);
+            new MetastorageTransferrer(src, log, mCfg.metastorage).transfer(to);
 
         if (cacheEntrySupported)
-            new CacheDataTransferrer(src, log, mCfg.getCacheData(), preparedCaches).transfer(to);
+            new CacheDataTransferrer(src, log, mCfg.cacheData, preparedCaches).transfer(to);
 
         if (structuresTransferrer != null)
             structuresTransferrer.transfer(to);
 
         if (metastorageSupported) {
             try {
-                new SqlViewsTransferrer(src, log, mCfg.getMetastorage()).transfer(to);
+                new SqlViewsTransferrer(src, log, mCfg.metastorage).transfer(to);
             }
             catch (RuntimeException e) {
                 log.warning("SQL views could not be transferred; cache data migration has completed.", e);
@@ -216,25 +203,42 @@ public class IgniteToIgniteMigration {
         }
     }
 
-    /** Validates locally available destination cache conflict resolvers before cache data is transferred. */
-    private static void validateConflictResolvers(IgniteEx dest, List<CacheConfigurationMigrationEntity> caches) {
+    /** Checks version support before transfer. Only incompatible caches need a distributed size query. */
+    private static void validateConflictResolvers(
+        IgniteEx src,
+        IgniteEx dest,
+        List<CacheConfigurationMigrationEntity> caches,
+        boolean streamer
+    ) {
         List<String> missing = new ArrayList<>();
 
         for (CacheConfigurationMigrationEntity cache : caches) {
             String name = cache.configuration().getName();
 
-            if (dest.context().cache().cacheDescriptor(name) == null)
+            if (!streamer) {
+                if (dest.context().cache().cacheDescriptor(name) == null)
+                    continue;
+
+                try {
+                    IgniteInternalCache<?, ?> destCache = dest.context().cache().getOrStartCache(name);
+
+                    if (destCache.context().conflictNeedResolve())
+                        continue;
+                }
+                catch (IgniteCheckedException e) {
+                    throw new IgniteException("Failed to open destination cache [cache='" + name + "'].", e);
+                }
+            }
+
+            if (src.cache(cache.sourceName()).sizeLong(CachePeekMode.PRIMARY) == 0)
                 continue;
 
-            try {
-                IgniteInternalCache<?, ?> destCache = dest.context().cache().getOrStartCache(name);
+            if (streamer) {
+                throw new IgniteException("DataStreamer cannot preserve cache entry conflict versions. " +
+                    "Use '--cache-data-skip-cdc-info' or disable DataStreamer.");
+            }
 
-                if (!destCache.context().conflictNeedResolve())
-                    missing.add(name);
-            }
-            catch (IgniteCheckedException e) {
-                throw new IgniteException("Failed to open destination cache [cache='" + name + "'].", e);
-            }
+            missing.add(name);
         }
 
         if (!missing.isEmpty()) {
@@ -256,12 +260,12 @@ public class IgniteToIgniteMigration {
             "Thin cache configuration is limited to ClientCacheConfiguration properties.");
 
         ThinClientCacheConfigurationsTransferrer cacheTransferrer =
-            new ThinClientCacheConfigurationsTransferrer(src, mCfg.getCache(), log);
+            new ThinClientCacheConfigurationsTransferrer(src, mCfg.cache, log);
 
         Set<Integer> transferredTypeIds = Collections.emptySet();
 
-        boolean skipBinaryMeta = mCfg.noBinaryMetadataCreate() || !supports(to, IgniteMigrationCategory.BINARY_METADATA, mCfg, log);
-        boolean skipTypeMappings = mCfg.noMappingsCreate() || !supports(to, IgniteMigrationCategory.TYPE_MAPPING, mCfg, log);
+        boolean skipBinaryMeta = mCfg.skipBinaryMetadata || !supports(to, IgniteMigrationCategory.BINARY_METADATA, mCfg, log);
+        boolean skipTypeMappings = mCfg.skipMappings || !supports(to, IgniteMigrationCategory.TYPE_MAPPING, mCfg, log);
 
         if (!skipBinaryMeta) {
             ThinClientBinaryMetadataTransferrer binaryTransferrer = new ThinClientBinaryMetadataTransferrer(src, log);
@@ -282,10 +286,8 @@ public class IgniteToIgniteMigration {
         else if (cacheEntrySupported)
             cacheTransferrer.prepare();
 
-        List<CacheConfigurationMigrationEntity> preparedCaches = cacheTransferrer.cachesConfigurations();
-
         if (cacheEntrySupported) {
-            new ThinClientCacheDataTransferrer(src, log, mCfg.getCacheData(), preparedCaches,
+            new ThinClientCacheDataTransferrer(src, log, mCfg.cacheData, cacheTransferrer,
                 skipBinaryMeta, skipTypeMappings, transferredTypeIds).transfer(to);
         }
     }
@@ -300,7 +302,7 @@ public class IgniteToIgniteMigration {
         if (dest.supports(category))
             return true;
 
-        String type = cfg.getCacheData().useDataStreamer() ? "DataStreamer" :
+        String type = cfg.cacheData.useDataStreamer() ? "DataStreamer" :
             dest.origin() instanceof IgniteEx ? "client node" :
             dest.origin() instanceof IgniteClient ? "thin client" : "custom [type=" + U.getSimpleName(dest.getClass()) + ']';
 

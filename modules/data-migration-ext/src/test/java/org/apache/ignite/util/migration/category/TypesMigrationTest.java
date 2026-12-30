@@ -78,12 +78,7 @@ public class TypesMigrationTest extends AbstractMigrationTest {
         src.createCache(new CacheConfiguration<Integer, CustomData>("skip-metadata"))
             .put(1, new CustomData("payload", 1, "city"));
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.setNoBinaryMetadataCreate(true);
-        cfg.setNoMappingsCreate(true);
-
-        migrate(srcThick, destThick, cfg);
+        migrate(srcThick, destThick, migrationOptions("--skip-binary-metadata", "--skip-mappings"));
 
         assertEquals(1, dest.cache("skip-metadata").size());
         assertNull(dest.binary().type(CustomData.class.getName()));

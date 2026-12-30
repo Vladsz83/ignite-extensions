@@ -34,7 +34,7 @@ public class CacheConfigurationsTransferrer extends AbstractCacheConfigurationsT
      * @param log Logger.
      */
     public CacheConfigurationsTransferrer(IgniteEx src, CacheMigrationConfiguration cfg, IgniteLogger log) {
-        super(src, cfg, true, log);
+        super(src, cfg, log);
     }
 
     /** {@inheritDoc} */
@@ -49,7 +49,7 @@ public class CacheConfigurationsTransferrer extends AbstractCacheConfigurationsT
      * @param cacheType Cache type to include.
      * @param mCfg User cache selection and enrichment settings, or {@code null} for data-structure caches.
      * @param log Logger.
-     * @return Selected caches configurations entities.
+     * @return Selected cache definitions.
      */
     public static List<CacheConfigurationMigrationEntity> sourceCaches(
         IgniteEx src,
@@ -63,7 +63,7 @@ public class CacheConfigurationsTransferrer extends AbstractCacheConfigurationsT
             if (desc.cacheType() != cacheType)
                 continue;
 
-            if (mCfg != null && !mCfg.includes(desc.cacheConfiguration())) {
+            if (mCfg != null && !mCfg.includes(desc.cacheName(), desc.cacheConfiguration().getGroupName())) {
                 if (log.isInfoEnabled())
                     log.info("Skipped cache [sourceName='" + desc.cacheName() + "', reason='cache or cache group filter'].");
 
@@ -91,7 +91,7 @@ public class CacheConfigurationsTransferrer extends AbstractCacheConfigurationsT
                 catch (IgniteException e) {
                     throw new IgniteException("Failed to restore cache configuration [cache='" + desc.cacheName() +
                         "']. Check that cache configuration classes and dependencies are on the migration classpath, " +
-                        "or use '--cache-cfg-skip-enrichment' to skip separately serialized fields.", e);
+                        "or use '--cache-skip-enrichment' to skip separately serialized fields.", e);
                 }
             }
 
@@ -100,8 +100,8 @@ public class CacheConfigurationsTransferrer extends AbstractCacheConfigurationsT
 
             cacheCfg.setQueryEntities(desc.schema().entities());
 
-            res.add(new CacheConfigurationMigrationEntity(
-                cacheCfg.getName(), cacheCfg, desc.sql(), cacheType, false));
+            res.add(new CacheConfigurationMigrationEntity(cacheCfg.getName(), cacheCfg, desc.sql(), cacheType,
+                cacheType == CacheType.DATA_STRUCTURES));
         }
 
         return res;

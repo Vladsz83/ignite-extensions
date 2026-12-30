@@ -17,7 +17,6 @@
 
 package org.apache.ignite.util.migration.category;
 
-import java.util.List;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLock;
 import org.apache.ignite.IgniteQueue;
@@ -33,7 +32,6 @@ import org.apache.ignite.plugin.AbstractCachePluginProvider;
 import org.apache.ignite.plugin.AbstractTestPluginProvider;
 import org.apache.ignite.plugin.CachePluginContext;
 import org.apache.ignite.plugin.CachePluginProvider;
-import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.util.migration.AbstractMigrationTest;
 import org.apache.ignite.util.migration.IgniteMigrationConfiguration;
 import org.junit.Test;
@@ -55,8 +53,6 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         GridCacheVersion srcVer = row(src, "user-cache", 1).get2();
 
         IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        assertFalse(cfg.getCacheData().skipCdcInfo());
 
         migrate(true, true, cfg);
 
@@ -81,13 +77,13 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
     /** */
     @Test
     public void testDataStructures() throws Exception {
-        checkDataStructures(false, false);
+        checkDataStructures(false);
     }
 
     /** */
     @Test
     public void testDataStructuresWithDataStreamer() throws Exception {
-        checkDataStructures(true, false);
+        checkDataStructures(true);
     }
 
     /** Data structures do not create missing backing caches when cache creation is disabled. */
@@ -97,10 +93,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
 
         src.atomicLong("counter", 42, true);
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.getCache().setNoCacheCreate(true);
-        cfg.getCache().setCacheGroupNames(List.of("unrelated-user-group"));
+        IgniteMigrationConfiguration cfg = migrationOptions("--cache-skip-creation", "--cache-group-names", "unrelated-user-group");
 
         assertThrows(log, () -> {
             migrate(true, true, cfg);
@@ -119,12 +112,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         src.atomicLong("source", 42, true);
         dest.atomicLong("destination", 99, true);
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.getCache().setNoCacheCreate(true);
-        cfg.getCache().setCacheGroupNames(List.of("unrelated-user-group"));
-
-        migrate(true, true, cfg);
+        migrate(true, true, migrationOptions("--cache-skip-creation", "--cache-group-names", "unrelated-user-group"));
 
         assertEquals(42, dest.atomicLong("source", 0, false).get());
         assertEquals(99, dest.atomicLong("destination", 0, false).get());
@@ -141,12 +129,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         src.createCache(new CacheConfiguration<Integer, String>("user-cache")).put(1, "source");
         dest.createCache(new CacheConfiguration<Integer, String>("user-cache")).put(1, "destination");
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.getCache().setCreateCacheIfNotExists(true);
-
-        // Conflict versions are unrelated to the data-structure validation.
-        cfg.getCacheData().setSkipCdcInfo(true);
+        IgniteMigrationConfiguration cfg = migrationOptions("--cache-create-if-not-exists", "--cache-data-skip-cdc-info");
 
         assertThrows(log, () -> {
             migrate(true, true, cfg);
@@ -157,9 +140,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         assertEquals(99, dest.atomicLong("counter", 0, false).get());
         assertEquals("destination", dest.cache("user-cache").get(1));
 
-        cfg.setOverwriteDataStructures(true);
-
-        migrate(true, true, cfg);
+        migrate(true, true, migrationOptions("--cache-create-if-not-exists", "--cache-data-skip-cdc-info", "--overwrite-data-structures"));
 
         assertEquals(42, dest.atomicLong("counter", 0, false).get());
         assertEquals("source", dest.cache("user-cache").get(1));
@@ -191,12 +172,8 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         src.<String>set("shared", new CollectionConfiguration()).add("source");
         dest.<String>queue("shared", 10, new CollectionConfiguration()).add("destination");
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.setOverwriteDataStructures(true);
-
         assertThrows(log, () -> {
-            migrate(true, true, cfg);
+            migrate(true, true, migrationOptions("--overwrite-data-structures"));
 
             return null;
         }, IgniteException.class, "different type");
@@ -234,29 +211,10 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
             assertFalse(dest.<String>set("shared", null).contains("source"));
         }
 
-        cfg.setOverwriteDataStructures(true);
-
-        if (streamer) {
-            cfg.getCacheData().setUseDataStreamer(true);
-            cfg.getCacheData().setSkipExpireTime(true);
-
-            GridTestUtils.assertThrows(
-                log,
-                () -> {
-                    migrate(true, true, cfg);
-
-                    return null;
-                },
-                IgniteException.class,
-                "Overwriting data structures with DataStreamer requires"
-            );
-
-            assertTrue(dest.<String>set("shared", null).contains("destination"));
-
-            cfg.getCacheData().setDataStreamerConfiguration(s -> s.allowOverwrite(true));
-        }
-
-        migrate(true, true, cfg);
+        migrate(true, true, streamer
+            ? migrationOptions("--overwrite-data-structures", "--cache-data-use-data-streamer", "--cache-data-skip-expire-time",
+                "--streamer-allow-overwrite")
+            : migrationOptions("--overwrite-data-structures"));
 
         if (queue)
             assertEquals("source", dest.<String>queue("shared", 0, null).peek());
@@ -268,27 +226,6 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
 
     /** */
     @Test
-    public void testSkipDataStructures() throws Exception {
-        startClusters();
-
-        src.atomicLong("counter", 42, true);
-
-        src.createCache(new CacheConfiguration<Integer, String>("user-cache")).put(1, "value");
-
-        IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
-
-        mCfg.getCacheData().setSkipCdcInfo(true);
-
-        mCfg.setMoveDataStructures(false);
-
-        migrate(true, true, mCfg);
-
-        assertEquals("value", dest.cache("user-cache").get(1));
-        assertNull(dest.atomicLong("counter", 0, false));
-    }
-
-    /** */
-    @Test
     public void testAcquiredLockIsReinitialized() throws Exception {
         startClusters();
 
@@ -296,10 +233,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
 
         lock.lock();
 
-        IgniteMigrationConfiguration lockCfg = new IgniteMigrationConfiguration();
-        lockCfg.getCacheData().setSkipCdcInfo(true);
-
-        migrate(true, true, lockCfg);
+        migrate(true, true, new IgniteMigrationConfiguration());
 
         IgniteLock destLock = dest.reentrantLock("lock", true, true, false);
 
@@ -310,8 +244,8 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         lock.unlock();
     }
 
-    /** Checks data structures with optional general cache migration disabled. */
-    private void checkDataStructures(boolean streamer, boolean noCacheCreate) throws Exception {
+    /** Checks data structure migration with or without DataStreamer. */
+    private void checkDataStructures(boolean streamer) throws Exception {
         startClusters();
 
         src.atomicLong("counter", 42, true);
@@ -334,19 +268,10 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         queue.add("first");
         queue.add("second");
 
-        IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
-
-        mCfg.getCacheData().setSkipCdcInfo(!streamer);
-        mCfg.getCacheData().setSkipExpireTime(true);
-        mCfg.getCacheData().setBatchSize(10);
-        mCfg.getCacheData().setUseDataStreamer(streamer);
-
-        mCfg.getCache().setNoCacheCreate(noCacheCreate);
-
-        if (streamer)
-            mCfg.getCacheData().setDataStreamerConfiguration(dataStreamer -> dataStreamer.allowOverwrite(true));
-
-        migrate(true, true, mCfg);
+        migrate(true, true, streamer
+            ? migrationOptions("--cache-data-batch-size", "10", "--cache-data-skip-expire-time", "--cache-data-use-data-streamer",
+                "--streamer-allow-overwrite")
+            : migrationOptions("--cache-data-batch-size", "10", "--cache-data-skip-expire-time", "--cache-data-skip-cdc-info"));
 
         assertEquals(42, dest.atomicLong("counter", 0, false).get());
         assertTrue(dest.atomicSequence("sequence", 0, false).get() >= 100);

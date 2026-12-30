@@ -17,9 +17,6 @@
 
 package org.apache.ignite.util.migration.category.cache.configuration;
 
-import java.util.Collection;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -27,59 +24,49 @@ import java.util.function.Function;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.management.api.Argument;
 
-/** Caches migration configuration. */
+/** Cache selection, transformation and creation options. */
 public class CacheMigrationConfiguration {
     /** */
-    private Set<String> grpNames = Collections.emptySet();
+    @Argument(optional = true, description = "Cache groups or ungrouped cache names", example = "group1[,group2,...]")
+    private String groupNames;
 
     /** */
     @Argument(optional = true, description = "Create missing caches and keep existing ones")
-    private boolean createCacheIfNotExists;
+    private boolean createIfNotExists;
 
     /** */
     @Argument(optional = true, description = "Require the destination caches to exist")
-    private boolean noCacheCreate;
+    private boolean skipCreation;
 
     /** */
     @Argument(optional = true, description = "Skip separately serialized cache configuration fields")
     private boolean skipEnrichment;
 
-    /**
-     * @return Whether to skip cache configuration enrichment for a thick source.
-     *     See {@link #setSkipCacheConfigEnrichment(boolean)}.
-     */
+    /** Selected source names, or an empty set for all user caches. */
+    private Set<String> selected = Set.of();
+
+    /** Transformer applied after source selection. */
+    private Function<CacheConfiguration<?, ?>, CacheConfiguration<?, ?>> cacheCfgTransformer = Function.identity();
+
+    /** @return Whether to skip separately serialized cache configuration fields. */
     public boolean skipCacheConfigEnrichment() {
         return skipEnrichment;
     }
 
-    /**
-     * Controls whether to skip cache configuration fields stored separately by Ignite, such as the cache store,
-     * interceptor and eviction settings. When enabled, the transformer receives a basic configuration with store
-     * operations disabled. Applies to user caches read through a thick source connection.
-     *
-     * @param val Whether to skip cache configuration enrichment.
-     */
-    public void setSkipCacheConfigEnrichment(boolean val) {
-        skipEnrichment = val;
+    /** Prepares the lookup set once, before reading source descriptors. */
+    public void prepare() {
+        if (groupNames == null)
+            return;
+
+        selected = Set.copyOf(List.of(groupNames.split(",", -1)));
+
+        if (selected.contains(""))
+            throw new IllegalArgumentException("Cache group names must not be empty.");
     }
 
-    /** */
-    private Function<CacheConfiguration<?, ?>, CacheConfiguration<?, ?>> cacheCfgTransformer = Function.identity();
-
-    /**
-     * @param cfg Source cache configuration.
-     * @return Whether the source cache belongs to a selected group. Ungrouped caches use their cache name.
-     */
-    public boolean includes(CacheConfiguration<?, ?> cfg) {
-        return grpNames.isEmpty() || grpNames.contains(cfg.getGroupName() == null ?
-            cfg.getName() : cfg.getGroupName());
-    }
-
-    /** Validates programmatic and Spring-configured cache selection values before connecting. */
-    public void validate() {
-        validatedNames(grpNames);
-
-        Objects.requireNonNull(cacheCfgTransformer, "cache configuration transformer");
+    /** @return Whether the group or ungrouped cache is selected for migration. */
+    boolean includes(String cacheName, String grpName) {
+        return selected.isEmpty() || selected.contains(grpName == null ? cacheName : grpName);
     }
 
     /** @return Cache configuration transformer. */
@@ -87,48 +74,18 @@ public class CacheMigrationConfiguration {
         return cacheCfgTransformer;
     }
 
-    /** @return Source cache group names. */
-    public Set<String> cacheGroupNames() {
-        return grpNames;
-    }
-
     /** @return Whether existing destination caches are accepted. */
     public boolean createCacheIfNotExists() {
-        return createCacheIfNotExists;
+        return createIfNotExists;
     }
 
     /** @return Whether destination cache creation is disabled. */
-    public boolean noCacheCreate() {
-        return noCacheCreate;
-    }
-
-    /** @param val Whether destination cache creation is disabled. */
-    public void setNoCacheCreate(boolean val) {
-        noCacheCreate = val;
-    }
-
-    /** @param names Source cache group names. */
-    public void setCacheGroupNames(List<String> names) {
-        grpNames = validatedNames(names);
-    }
-
-    /** @param val Whether existing destination caches are accepted. */
-    public void setCreateCacheIfNotExists(boolean val) {
-        createCacheIfNotExists = val;
+    public boolean skipCacheCreation() {
+        return skipCreation;
     }
 
     /** @param transformer Cache configuration transformer. */
     public void setCacheConfigurationTransformer(Function<CacheConfiguration<?, ?>, CacheConfiguration<?, ?>> transformer) {
         cacheCfgTransformer = Objects.requireNonNull(transformer);
-    }
-
-    /** Creates a validated, detached set of selected names. */
-    private static Set<String> validatedNames(Collection<String> names) {
-        Set<String> res = new HashSet<>(Objects.requireNonNull(names, "cache group names"));
-
-        if (res.stream().anyMatch(name -> name == null || name.isEmpty()))
-            throw new IllegalArgumentException("Cache group names must not be empty.");
-
-        return res;
     }
 }

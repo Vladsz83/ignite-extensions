@@ -51,7 +51,7 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
     private final CacheDataMigrationConfiguration mCfg;
 
     /** Whether creation of backing caches is disabled. */
-    private final boolean noCacheCreate;
+    private final boolean skipCacheCreation;
 
     /** Whether existing data structures may be overwritten. */
     private final boolean overwrite;
@@ -66,29 +66,20 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
      * @param src Connected source.
      * @param log Logger.
      * @param mCfg Cache data transfer settings.
-     */
-    public DataStructuresTransferrer(IgniteEx src, IgniteLogger log, CacheDataMigrationConfiguration mCfg) {
-        this(src, log, mCfg, false, false);
-    }
-
-    /**
-     * @param src Connected source.
-     * @param log Logger.
-     * @param mCfg Cache data transfer settings.
-     * @param noCacheCreate Whether backing-cache creation is disabled.
+     * @param skipCacheCreation Whether backing-cache creation is disabled.
      * @param overwrite Whether existing structures may be overwritten.
      */
     public DataStructuresTransferrer(
         IgniteEx src,
         IgniteLogger log,
         CacheDataMigrationConfiguration mCfg,
-        boolean noCacheCreate,
+        boolean skipCacheCreation,
         boolean overwrite
     ) {
         super(src, IgniteMigrationCategory.CACHE_ENTRY, CacheMigrationEntry.class, log);
 
         this.mCfg = mCfg;
-        this.noCacheCreate = noCacheCreate;
+        this.skipCacheCreation = skipCacheCreation;
         this.overwrite = overwrite;
     }
 
@@ -101,16 +92,7 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
         List<CacheConfigurationMigrationEntity> srcCaches =
             CacheConfigurationsTransferrer.sourceCaches(origin, CacheType.DATA_STRUCTURES, null, log);
 
-        if (noCacheCreate) {
-            for (CacheConfigurationMigrationEntity cache : srcCaches) {
-                if (dst.context().cache().cacheDescriptor(cache.sourceName()) == null) {
-                    throw new IgniteException("Destination data-structure cache does not exist and cache creation is disabled " +
-                        "[cache='" + cache.sourceName() + "'].");
-                }
-            }
-        }
-
-        toClear = DataTransferrer.prepareExistingStructures(origin, dst, srcCaches, overwrite, log);
+        toClear = DataTransferrer.prepareExistingStructures(origin, dst, srcCaches, skipCacheCreation, overwrite, log);
         caches = srcCaches;
     }
 
@@ -119,35 +101,10 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
         if (caches == null)
             prepare((IgniteEx)dest.origin());
 
-        for (CacheConfigurationMigrationEntity cache : caches) {
-            if (noCacheCreate)
-                continue;
+        if (!skipCacheCreation)
+            dest.acceptAll(IgniteMigrationCategory.CACHE_CONFIGURATION, caches);
 
-            CacheConfigurationMigrationEntity entity = new CacheConfigurationMigrationEntity(
-                cache.sourceName(),
-                cache.configuration(),
-                false,
-                CacheType.DATA_STRUCTURES,
-                true
-            );
-
-            dest.accept(IgniteMigrationCategory.CACHE_CONFIGURATION, entity);
-        }
-
-        CacheDataMigrationConfiguration dataCfg = mCfg;
-
-        if (mCfg.useDataStreamer() && overwrite) {
-            dataCfg = new CacheDataMigrationConfiguration(mCfg);
-
-            dataCfg.setDataStreamerConfiguration(mCfg.dataStreamerConfiguration().andThen(streamer -> {
-                if (!streamer.allowOverwrite()) {
-                    throw new IgniteException("Overwriting data structures with DataStreamer requires '--streamer-allow-overwrite' " +
-                        "or an overwrite-capable receiver.");
-                }
-            }));
-        }
-
-        new DataTransferrer(dataCfg).transfer(dest);
+        new DataTransferrer(mCfg).transfer(dest);
     }
 
     /** Rebases cluster timestamps without transferring source node or thread ownership. */
@@ -209,6 +166,7 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
             IgniteEx src,
             IgniteEx dst,
             List<CacheConfigurationMigrationEntity> caches,
+            boolean skipCacheCreation,
             boolean overwrite,
             IgniteLogger log
         ) {
@@ -217,8 +175,14 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
             for (CacheConfigurationMigrationEntity cache : caches) {
                 String name = cache.sourceName();
 
-                if (dst.context().cache().cacheDescriptor(name) == null)
+                if (dst.context().cache().cacheDescriptor(name) == null) {
+                    if (skipCacheCreation) {
+                        throw new IgniteException("Destination data-structure cache does not exist and cache creation is disabled " +
+                            "[cache='" + name + "'].");
+                    }
+
                     continue;
+                }
 
                 try {
                     IgniteInternalCache<Object, Object> dstCache = dst.context().cache().getOrStartCache(name);
@@ -238,7 +202,9 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
                                     key instanceof GridCacheSetHeaderKey))
                                     continue;
 
-                                if (!dstCache.containsKey(key))
+                                Object existing = dstCache.get(key);
+
+                                if (existing == null)
                                     continue;
 
                                 if (!overwrite) {
@@ -252,7 +218,7 @@ public class DataStructuresTransferrer extends AbstractCategoryTransferrer<Ignit
                                 }
 
                                 if (key instanceof GridCacheInternalKey && entry.value() instanceof AtomicDataStructureValue srcVal) {
-                                    if (!(dstCache.get(key) instanceof AtomicDataStructureValue dstVal) || srcVal.type() != dstVal.type()) {
+                                    if (!(existing instanceof AtomicDataStructureValue dstVal) || srcVal.type() != dstVal.type()) {
                                         throw new IgniteException("Cannot overwrite a data structure with a different type " +
                                             "[cache='" + name + "', key=" + key + "].");
                                     }

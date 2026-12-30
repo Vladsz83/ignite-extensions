@@ -17,11 +17,9 @@
 
 package org.apache.ignite.util.migration.category.cache.data;
 
-import java.util.Objects;
-import java.util.function.Consumer;
-import org.apache.ignite.IgniteDataStreamer;
-import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.management.api.Argument;
+import org.apache.ignite.internal.util.typedef.internal.A;
+import org.apache.ignite.util.migration.IgniteMigrationConfiguration.StreamerArguments;
 
 /** Cache data migration configuration. */
 public class CacheDataMigrationConfiguration {
@@ -73,46 +71,22 @@ public class CacheDataMigrationConfiguration {
     @Argument(optional = true, description = "Load data through IgniteDataStreamer on a destination client node")
     private boolean useDataStreamer;
 
-    /** */
-    private Consumer<IgniteDataStreamer<Object, Object>> streamerCfg = streamer -> {};
+    /** Streamer options shared by user caches and data structures. */
+    final StreamerArguments streamer;
 
-    /** Creates default data transfer settings. */
-    public CacheDataMigrationConfiguration() {
-        // No-op.
+    /** @param streamer Options from the sibling {@code --streamer-*} argument group. */
+    public CacheDataMigrationConfiguration(StreamerArguments streamer) {
+        this.streamer = streamer;
     }
 
-    /** @param cfg Settings to copy. */
-    public CacheDataMigrationConfiguration(CacheDataMigrationConfiguration cfg) {
-        batchSize = cfg.batchSize;
-        readThreads = cfg.readThreads;
-        writeThreads = cfg.writeThreads;
-        queueCapacity = cfg.queueCapacity;
-        readLimitInSec = cfg.readLimitInSec;
-        writeLimitInSec = cfg.writeLimitInSec;
-        skipExpireTime = cfg.skipExpireTime;
-        skipCdcInfo = cfg.skipCdcInfo;
-        useDataStreamer = cfg.useDataStreamer;
-        streamerCfg = cfg.streamerCfg;
-    }
-
-    /**
-     * Validates migration settings and, when known, source expiry capabilities.
-     *
-     * @param sourceProvidesExpiry Whether the source exposes entry expiry.
-     */
-    public void validate(boolean sourceProvidesExpiry) {
-        positive(batchSize, "batch-size");
-        positive(readThreads, "read-threads");
-        positive(writeThreads, "write-threads");
-        positive(queueCapacity, "queue-capacity");
-
-        if (readLimitInSec < 0 || writeLimitInSec < 0)
-            throw new IllegalArgumentException("Read and write rate limits must be non-negative.");
-
-        if (sourceProvidesExpiry && useDataStreamer && !skipExpireTime) {
-            throw new IgniteException("DataStreamer cannot preserve source expiration times. " +
-                "Use '--cache-data-skip-expire-time' or disable DataStreamer.");
-        }
+    /** Checks the worker and queue limits after CLI parsing. */
+    public void validate() {
+        A.ensure(batchSize > 0, "--cache-data-batch-size must be positive.");
+        A.ensure(readThreads > 0, "--cache-data-read-threads must be positive.");
+        A.ensure(writeThreads > 0, "--cache-data-write-threads must be positive.");
+        A.ensure(queueCapacity > 0, "--cache-data-queue-capacity must be positive.");
+        A.ensure(readLimitInSec >= 0, "--cache-data-read-limit-in-sec must be non-negative.");
+        A.ensure(writeLimitInSec >= 0, "--cache-data-write-limit-in-sec must be non-negative.");
     }
 
     /** @return Maximum entries per batch. */
@@ -120,21 +94,9 @@ public class CacheDataMigrationConfiguration {
         return batchSize;
     }
 
-    /** @param val Maximum entries per batch. */
-    public void setBatchSize(int val) {
-        batchSize = val;
-    }
-
     /** @return Reader worker count. */
     public int readThreads() {
         return readThreads;
-    }
-
-    /** @param val Reader worker count. */
-    public void setReadThreads(int val) {
-        positive(val, "read-threads");
-
-        readThreads = val;
     }
 
     /** @return Writer worker count. */
@@ -142,21 +104,9 @@ public class CacheDataMigrationConfiguration {
         return writeThreads;
     }
 
-    /** @param val Writer worker count. */
-    public void setWriteThreads(int val) {
-        positive(val, "write-threads");
-
-        writeThreads = val;
-    }
-
     /** @return Maximum queued batches. */
     public int queueCapacity() {
         return queueCapacity;
-    }
-
-    /** @param val Maximum queued batches. */
-    public void setQueueCapacity(int val) {
-        queueCapacity = val;
     }
 
     /** @return Read entries per second, or zero. */
@@ -164,19 +114,9 @@ public class CacheDataMigrationConfiguration {
         return readLimitInSec;
     }
 
-    /** @param val Read rate in entries per second, or zero for unlimited. */
-    public void setReadLimitInSec(int val) {
-        readLimitInSec = val;
-    }
-
     /** @return Write entries per second, or zero. */
     public int writeLimitInSec() {
         return writeLimitInSec;
-    }
-
-    /** @param val Write rate in entries per second, or zero for unlimited. */
-    public void setWriteLimitInSec(int val) {
-        writeLimitInSec = val;
     }
 
     /** @return Whether source expiry is ignored. */
@@ -184,44 +124,13 @@ public class CacheDataMigrationConfiguration {
         return skipExpireTime;
     }
 
-    /** @param val Whether source expiration timestamps are ignored. */
-    public void setSkipExpireTime(boolean val) {
-        skipExpireTime = val;
-    }
-
     /** @return Whether source conflict versions are ignored. */
     public boolean skipCdcInfo() {
         return skipCdcInfo;
     }
 
-    /** @param val Whether source conflict versions are ignored. */
-    public void setSkipCdcInfo(boolean val) {
-        skipCdcInfo = val;
-    }
-
     /** @return Whether to load data using a data streamer. */
     public boolean useDataStreamer() {
         return useDataStreamer;
-    }
-
-    /** @param val Whether to load data using a data streamer. */
-    public void setUseDataStreamer(boolean val) {
-        useDataStreamer = val;
-    }
-
-    /** @return Data streamer configuration provider. */
-    public Consumer<IgniteDataStreamer<Object, Object>> dataStreamerConfiguration() {
-        return streamerCfg;
-    }
-
-    /** @param cfg Data streamer configuration provider. */
-    public void setDataStreamerConfiguration(Consumer<IgniteDataStreamer<Object, Object>> cfg) {
-        streamerCfg = Objects.requireNonNull(cfg);
-    }
-
-    /** */
-    private static void positive(int val, String name) {
-        if (val <= 0)
-            throw new IllegalArgumentException("--cache-data-" + name + " must be positive.");
     }
 }

@@ -182,10 +182,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             }
         };
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.getCacheData().setReadThreads(2);
-        cfg.getCacheData().setQueueCapacity(1);
+        IgniteMigrationConfiguration cfg = migrationOptions("--cache-data-read-threads", "2", "--cache-data-queue-capacity", "1");
 
         IgniteException err = org.junit.Assert.assertThrows(IgniteException.class, () -> migrate(srcThick, receiver, cfg));
 
@@ -263,12 +260,8 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         for (int i = 0; i < 17; i++)
             sparse.put(i, i * 3);
 
-        IgniteMigrationConfiguration migration = new IgniteMigrationConfiguration();
-
-        migration.getCacheData().setReadThreads(4);
-        migration.getCacheData().setWriteThreads(2);
-        migration.getCacheData().setBatchSize(16);
-        migration.getCacheData().setSkipCdcInfo(true);
+        IgniteMigrationConfiguration migration = migrationOptions("--cache-data-read-threads", "4", "--cache-data-write-threads", "2",
+            "--cache-data-batch-size", "16", "--cache-data-skip-cdc-info");
 
         migrate(srcThick, destThick, migration);
 
@@ -363,14 +356,8 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         for (int key = 0; key < 4; key++)
             cache.put(key, "value-" + key);
 
-        IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
-
-        mCfg.getCacheData().setBatchSize(1);
-        mCfg.getCacheData().setReadThreads(1);
-        mCfg.getCacheData().setWriteThreads(1);
-        mCfg.getCacheData().setReadLimitInSec(4);
-        mCfg.getCacheData().setWriteLimitInSec(4);
-        mCfg.getCacheData().setSkipCdcInfo(true);
+        IgniteMigrationConfiguration mCfg = migrationOptions("--cache-data-read-limit-in-sec", "4", "--cache-data-write-limit-in-sec", "4",
+            "--cache-data-skip-cdc-info");
 
         long start = System.nanoTime();
 
@@ -396,10 +383,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         for (int key = 0; key < 10; key++)
             cache.put(key, "value-" + key);
 
-        IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
-
-        mCfg.getCacheData().setSkipCdcInfo(true);
-        mCfg.getCacheData().setSkipExpireTime(true);
+        IgniteMigrationConfiguration mCfg = migrationOptions("--cache-data-skip-cdc-info", "--cache-data-skip-expire-time");
 
         migrate(srcThick, destThick, mCfg);
 
@@ -454,9 +438,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             return true;
         }, null, EVT_CACHE_QUERY_OBJECT_READ);
 
-        IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
-
-        mCfg.getCacheData().setSkipCdcInfo(true);
+        IgniteMigrationConfiguration mCfg = migrationOptions("--cache-data-skip-cdc-info");
 
         try {
             migrate(srcThick, destThick, mCfg);
@@ -498,12 +480,10 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             }
         }
 
-        IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
+        String threads = Integer.toString(cacheCnt);
 
-        mCfg.getCacheData().setReadThreads(cacheCnt);
-        mCfg.getCacheData().setWriteThreads(cacheCnt);
-        mCfg.getCacheData().setBatchSize(3);
-        mCfg.getCacheData().setSkipCdcInfo(srcThick);
+        IgniteMigrationConfiguration mCfg = migrationOptions("--cache-data-read-threads", threads, "--cache-data-write-threads", threads,
+            "--cache-data-batch-size", "3", "--cache-data-skip-cdc-info");
 
         migrate(srcThick, destThick, mCfg);
 
@@ -559,14 +539,9 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         for (int key = 0; key < 150; key++)
             cache.put(key, "value-" + key);
 
-        IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
-
-        mCfg.getCacheData().setUseDataStreamer(true);
-        // Thick sources expose expiry, which DataStreamer cannot preserve; thin sources do not expose it.
-        mCfg.getCacheData().setSkipExpireTime(srcThick);
-
-        if (srcThick)
-            mCfg.getCacheData().setSkipCdcInfo(true);
+        IgniteMigrationConfiguration mCfg = srcThick
+            ? migrationOptions("--cache-data-use-data-streamer", "--cache-data-skip-expire-time", "--cache-data-skip-cdc-info")
+            : migrationOptions("--cache-data-use-data-streamer");
 
         migrate(srcThick, destThick, mCfg);
 
@@ -579,12 +554,8 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             src.createCache(new CacheConfiguration<Integer, String>("streamer-metadata").setGroupName("metadata"))
                 .put(1, "value");
 
-            IgniteMigrationConfiguration rejectCfg = new IgniteMigrationConfiguration();
-
-            rejectCfg.getCacheData().setUseDataStreamer(true);
-            // Skip expiry so this scenario reaches the conflict-version validation.
-            rejectCfg.getCacheData().setSkipExpireTime(true);
-            rejectCfg.getCache().setCacheGroupNames(List.of("metadata"));
+            IgniteMigrationConfiguration rejectCfg = migrationOptions("--cache-data-use-data-streamer", "--cache-data-skip-expire-time",
+                "--cache-group-names", "metadata");
 
             Throwable err = assertThrows(
                 log,
@@ -629,14 +600,8 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         dest.createCache(new CacheConfiguration<>(cacheCfg)).put(1, "previous");
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.getCache().setCreateCacheIfNotExists(true);
-        cfg.getCacheData().setUseDataStreamer(true);
-        // DataStreamer cannot preserve expiry; thick sources require it to be explicitly skipped.
-        cfg.getCacheData().setSkipExpireTime(true);
-        cfg.getCacheData().setSkipCdcInfo(true);
-        cfg.getCacheData().setDataStreamerConfiguration(streamer -> streamer.allowOverwrite(true));
+        IgniteMigrationConfiguration cfg = migrationOptions("--cache-create-if-not-exists", "--cache-data-use-data-streamer",
+            "--cache-data-skip-expire-time", "--cache-data-skip-cdc-info", "--streamer-allow-overwrite");
 
         migrate(srcThick, true, cfg);
 
@@ -706,10 +671,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         assertEquals(0, dest.cache("empty-versions").size());
 
-        cfg.getCache().setCreateCacheIfNotExists(true);
-        cfg.getCacheData().setUseDataStreamer(true);
-        // Test empty-cache conflict-version handling independently of the expiry validation.
-        cfg.getCacheData().setSkipExpireTime(true);
+        cfg = migrationOptions("--cache-create-if-not-exists", "--cache-data-use-data-streamer", "--cache-data-skip-expire-time");
 
         migrate(true, true, cfg);
 
@@ -728,10 +690,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             .withExpiryPolicy(CreatedExpiryPolicy.factoryOf(new Duration(TimeUnit.MINUTES, 5)).create())
             .put(1, "value");
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.getCacheData().setUseDataStreamer(true);
-        cfg.getCacheData().setSkipCdcInfo(true);
+        IgniteMigrationConfiguration cfg = migrationOptions("--cache-data-use-data-streamer", "--cache-data-skip-cdc-info");
 
         GridTestUtils.assertThrows(
             log,
@@ -807,9 +766,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         IgniteCache<Integer, Integer> srcCache = src.createCache(new CacheConfiguration<>("migration-conflict"));
         srcCache.put(1, 1);
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.getCache().setCreateCacheIfNotExists(true);
+        IgniteMigrationConfiguration cfg = migrationOptions("--cache-create-if-not-exists");
 
         migrate(srcThick, destThick, cfg);
 

@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.cache.expiry.Duration;
 import javax.cache.expiry.ModifiedExpiryPolicy;
 import org.apache.ignite.Ignite;
@@ -73,9 +74,6 @@ import org.jetbrains.annotations.Nullable;
  * @param <SRC> Type of the source connection used to read from the source cluster.
  */
 public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategoryTransferrer<SRC, CacheMigrationEntry> {
-    /** Progress reporter period in seconds. */
-    private static final int PROGRESS_PERIOD = 30;
-
     /** Progress reporter thread name. */
     private static final String REPORTER_THREAD_NAME = "migration-cache-log";
 
@@ -96,6 +94,9 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
 
     /** Remaining reader workers. */
     private final AtomicInteger readers = new AtomicInteger();
+
+    /** Completed partition or whole-cache scans across all reader threads. */
+    private final AtomicInteger completed = new AtomicInteger();
 
     /** Read entry count. */
     private final AtomicLong read = new AtomicLong();
@@ -167,12 +168,11 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
             ? mCfg.readThreads()
             : Math.min(mCfg.readThreads(), mCfg.readLimitInSec());
 
+        int workers = readThreads + mCfg.writeThreads();
+
         readers.set(readThreads);
 
-        ExecutorService exec = Executors.newFixedThreadPool(
-            readThreads + mCfg.writeThreads(),
-            new IgniteThreadFactory(null, WORKER_THREAD_NAME)
-        );
+        ExecutorService exec = Executors.newFixedThreadPool(workers, new IgniteThreadFactory(null, WORKER_THREAD_NAME));
 
         ScheduledExecutorService reporter = Executors.newSingleThreadScheduledExecutor(
             new IgniteThreadFactory(null, REPORTER_THREAD_NAME));
@@ -182,16 +182,9 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         try {
             beforeTransfer(dest);
 
-            workerFailure.set(null);
+            reporter.scheduleAtFixedRate(this::logProgress, 1, 1, TimeUnit.MINUTES);
 
-            reporter.scheduleAtFixedRate(
-                () -> info("Migration records [read=" + read.get() + ", written=" + written.get() + "]."),
-                PROGRESS_PERIOD,
-                PROGRESS_PERIOD,
-                TimeUnit.SECONDS
-            );
-
-            for (int i = 0; i < readThreads + mCfg.writeThreads(); i++)
+            for (int i = 0; i < workers; i++)
                 submitWorker(exec, dest, i < readThreads);
 
             exec.shutdown();
@@ -204,8 +197,6 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
                 throw new IgniteException("Migration worker failed.", workerFailure.get());
 
             success = true;
-
-            info("Migration records [read=" + read.get() + ", written=" + written.get() + "].");
         }
         catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -221,6 +212,13 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
             cursors.forEach(cursor -> U.close(cursor, log));
             closeStreamers(success);
         }
+
+        logProgress();
+    }
+
+    /** Reports the counters periodically and after the last streamer has flushed. */
+    private void logProgress() {
+        info("Migration records [read=" + read.get() + ", written=" + written.get() + "].");
     }
 
     /** The first failure interrupts workers blocked on a queue or a rate limiter. */
@@ -304,11 +302,6 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         return mCfg;
     }
 
-    /** @return Number of entries read across all workers. */
-    final long entriesRead() {
-        return read.get();
-    }
-
     /** Creates a batch for the mapped destination cache. */
     final CacheMigrationBatch newBatch(String srcCache) {
         return new CacheMigrationBatch(cacheNameMap.get(srcCache), mCfg.batchSize());
@@ -322,10 +315,22 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
 
     /** Consumes one scan, keeping the cursor available for cancellation until it closes. */
     final <T> CacheMigrationBatch readEntries(
-        QueryCursor<T> cursor,
+        String cache,
+        int part,
+        int total,
+        Supplier<QueryCursor<T>> open,
         CacheMigrationBatch batch,
         Function<T, CacheMigrationEntry> convert
     ) throws InterruptedException, IgniteInterruptedCheckedException {
+        boolean report = log.isInfoEnabled();
+        long start = report ? System.nanoTime() : 0;
+        long cnt = 0;
+
+        if (report)
+            log.info("Starting source scan [cache='" + cache + "', partition=" + (part < 0 ? "all" : part) + "].");
+
+        QueryCursor<T> cursor = open.get();
+
         cursors.add(cursor);
 
         try (cursor) {
@@ -338,6 +343,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
 
                 readLimiter.acquire(1);
                 read.incrementAndGet();
+                cnt++;
                 batch.add(convert.apply(entry));
 
                 if (batch.entries.size() == mCfg.batchSize()) {
@@ -345,12 +351,20 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
                     batch = new CacheMigrationBatch(batch.cacheName, mCfg.batchSize());
                 }
             }
-
-            return batch;
         }
         finally {
             cursors.remove(cursor);
         }
+
+        int done = completed.incrementAndGet();
+
+        if (report) {
+            log.info("Finished source scan [cache='" + cache + "', partition=" + (part < 0 ? "all" : part) +
+                ", elapsedMs=" + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) + ", entries=" + cnt +
+                ", completed=" + done + ", total=" + total + "].");
+        }
+
+        return batch;
     }
 
     /** Flushes or discards DataStreamer buffers once every writer thread has finished. */
@@ -400,7 +414,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
             try {
                 res.skipStore(true);
 
-                mCfg.dataStreamerConfiguration().accept(res);
+                mCfg.streamer.applyTo(res);
 
                 return res;
             }
@@ -490,22 +504,23 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
             }
         }
         else {
-            Map<Object, Object> batch = new LinkedHashMap<>();
-
-            for (CacheMigrationEntry entry : entryBatch.entries)
-                batch.put(entry.key(), destinationValue(destCache.context(), entry));
-
             if (!mCfg.skipExpireTime() && sourceProvidesEntryMetadata())
                 destCache = destCache.withExpiryPolicy(new ModifiedExpiryPolicy(Duration.ETERNAL));
 
             try {
-                if (batch.size() == 1) {
-                    Map.Entry<Object, Object> entry = batch.entrySet().iterator().next();
+                if (entryBatch.entries.size() == 1) {
+                    CacheMigrationEntry entry = entryBatch.entries.get(0);
 
-                    destCache.put(entry.getKey(), entry.getValue());
+                    destCache.put(entry.key(), destinationValue(destCache.context(), entry));
                 }
-                else if (!batch.isEmpty())
+                else {
+                    Map<Object, Object> batch = new LinkedHashMap<>();
+
+                    for (CacheMigrationEntry entry : entryBatch.entries)
+                        batch.put(entry.key(), destinationValue(destCache.context(), entry));
+
                     destCache.putAll(batch);
+                }
             }
             catch (IgniteCheckedException e) {
                 throw new IgniteException("Failed to write batch [cache='" + entryBatch.cacheName + "'].", e);
@@ -519,8 +534,6 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         List<CacheMigrationEntry> entries = entryBatch.entries;
 
         ClientCache<Object, Object> cache = dest.cache(entryBatch.cacheName).withKeepBinary();
-
-        long now = System.currentTimeMillis();
 
         boolean keepVer = preserveConflictVersions() && (sourceProvidesEntryMetadata() || entryBatch.hasVersions);
 
@@ -541,7 +554,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
 
                 long expire = mCfg.skipExpireTime() || entry.expireTime() == null ? 0 : entry.expireTime();
 
-                if (expire > 0 && expire <= now)
+                if (expire > 0 && expire <= System.currentTimeMillis())
                     continue;
 
                 conflictBatch.put(entry.key(), new T3<>(entry.value(), entry.version().conflictVersion(), expire));
@@ -556,13 +569,23 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         boolean hasExpiry = !mCfg.skipExpireTime() && entryBatch.hasExpireTime;
 
         if (!hasExpiry) {
+            if (!mCfg.skipExpireTime() && sourceProvidesEntryMetadata())
+                cache = cache.withExpirePolicy(new ModifiedExpiryPolicy(Duration.ETERNAL));
+
+            if (entries.size() == 1) {
+                CacheMigrationEntry entry = entries.get(0);
+
+                cache.put(entry.key(), entry.value());
+
+                return;
+            }
+
             Map<Object, Object> values = new LinkedHashMap<>();
 
             for (CacheMigrationEntry entry : entries)
                 values.put(entry.key(), entry.value());
 
-            if (!values.isEmpty())
-                cache.putAll(values);
+            cache.putAll(values);
 
             return;
         }
@@ -570,6 +593,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         // Absolute source expiry is converted to a remaining TTL immediately before the operation.
         for (CacheMigrationEntry entry : entries) {
             long expire = entry.expireTime() == null ? 0 : entry.expireTime();
+            long now = System.currentTimeMillis();
 
             if (expire > 0 && expire <= now)
                 continue;

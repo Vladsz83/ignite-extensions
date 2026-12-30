@@ -26,7 +26,6 @@ import java.util.Map;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.configuration.CacheConfiguration;
-import org.apache.ignite.internal.processors.cache.CacheType;
 import org.apache.ignite.util.migration.IgniteMigrationCategory;
 import org.apache.ignite.util.migration.IgniteMigrationConsumer;
 import org.apache.ignite.util.migration.category.AbstractCategoryTransferrer;
@@ -41,10 +40,7 @@ public abstract class AbstractCacheConfigurationsTransferrer<SRC>
     /** Cache configurations migration settings. */
     final CacheMigrationConfiguration mCfg;
 
-    /** Whether this transferrer handles user caches. {@code False} selects data-structure caches. */
-    private final boolean userCache;
-
-    /** Prepared cache configurations entities to migrate. */
+    /** Prepared user caches in transfer order. */
     private List<CacheConfigurationMigrationEntity> cacheCfgs = Collections.emptyList();
 
     /**
@@ -52,16 +48,10 @@ public abstract class AbstractCacheConfigurationsTransferrer<SRC>
      * @param mCfg Migration settings.
      * @param log Logger.
      */
-    AbstractCacheConfigurationsTransferrer(
-        SRC src,
-        CacheMigrationConfiguration mCfg,
-        boolean userCache,
-        IgniteLogger log
-    ) {
+    AbstractCacheConfigurationsTransferrer(SRC src, CacheMigrationConfiguration mCfg, IgniteLogger log) {
         super(src, IgniteMigrationCategory.CACHE_CONFIGURATION, CacheConfigurationMigrationEntity.class, log);
 
         this.mCfg = mCfg;
-        this.userCache = userCache;
     }
 
     /** @return Cache definitions prepared by the cache-configuration transfer. */
@@ -69,7 +59,7 @@ public abstract class AbstractCacheConfigurationsTransferrer<SRC>
         return cacheCfgs;
     }
 
-    /** @return Source cache definitions. */
+    /** @return Selected user cache definitions before transformation. */
     abstract Collection<CacheConfigurationMigrationEntity> sourceCaches();
 
     /** Prepares selected cache definitions and destination names without transferring them. */
@@ -79,15 +69,6 @@ public abstract class AbstractCacheConfigurationsTransferrer<SRC>
         Map<String, String> dstNames = new HashMap<>();
 
         for (CacheConfigurationMigrationEntity item : sourceCaches()) {
-            if (item.type() != (userCache ? CacheType.USER : CacheType.DATA_STRUCTURES))
-                continue;
-
-            if (!mCfg.includes(item.configuration())) {
-                info("Skipped cache [sourceName='" + item.sourceName() + "', reason='cache or cache group filter'].");
-
-                continue;
-            }
-
             CacheConfiguration<?, ?> cacheCfg = mCfg.cacheConfigurationTransformer().apply(item.configuration());
 
             if (cacheCfg == null) {
@@ -125,8 +106,8 @@ public abstract class AbstractCacheConfigurationsTransferrer<SRC>
             return;
         }
 
-        if (mCfg.noCacheCreate()) {
-            info("Cache configuration transfer is disabled.");
+        if (mCfg.skipCacheCreation()) {
+            info("Destination cache creation is disabled.");
 
             return;
         }
