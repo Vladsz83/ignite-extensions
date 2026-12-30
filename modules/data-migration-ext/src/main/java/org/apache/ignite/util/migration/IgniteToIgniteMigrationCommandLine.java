@@ -61,8 +61,6 @@ public class IgniteToIgniteMigrationCommandLine {
      */
     static int run(String... args) {
         if (Arrays.asList(args).contains("--help") || args.length == 1 && isHelp(args[0])) {
-            X.println("Specify one source and one destination.", "--help displays this message.");
-
             CommandHandler.printArguments("ignite-to-ignite.sh", IgniteMigrationConfiguration.class, X::println);
 
             return 0;
