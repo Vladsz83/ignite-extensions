@@ -96,7 +96,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         assertFalse(cfg.skipDataStructures);
         assertFalse(cfg.skipBinaryMetadata);
         assertFalse(cfg.skipMappings);
-        assertFalse(cfg.getCache().skipCacheCreation());
+        assertFalse(cfg.cache.skipCacheCreation());
 
         cfg = parse(
             "--src-thin", "127.0.0.1:10800,127.0.0.1:10801", "--dest-thin-config", "dest-thin.xml",
@@ -110,9 +110,9 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         assertTrue(cfg.cacheData.skipExpireTime());
         assertTrue(cfg.cacheData.skipCdcInfo());
         assertTrue(cfg.skipDataStructures);
-        assertTrue(cfg.getCache().skipCacheCreation());
-        assertTrue(cfg.getCache().createCacheIfNotExists());
-        assertTrue(cfg.getCache().skipCacheConfigEnrichment());
+        assertTrue(cfg.cache.skipCacheCreation());
+        assertTrue(cfg.cache.createCacheIfNotExists());
+        assertTrue(cfg.cache.skipCacheConfigEnrichment());
         assertEquals(3, cfg.cacheData.readThreads());
     }
 
@@ -209,11 +209,10 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     public void testCustomDestination() throws Exception {
         startClusters();
 
-        src.createCache(new CacheConfiguration<Integer, String>("custom-destination")
-            .setGroupName("grp1")).put(1, "value");
+        CacheConfiguration<Integer, String> cfg = new CacheConfiguration<Integer, String>("custom-destination").setGroupName("grp1");
 
-        dest.createCache(new CacheConfiguration<Integer, String>("custom-destination")
-            .setGroupName("grp1"));
+        src.createCache(cfg).put(1, "value");
+        dest.createCache(new CacheConfiguration<>(cfg));
 
         commandLineDestination = ThickClientIgniteMigrationEndpoint.create(getConfiguration(DEST + "-writer").setClientMode(true));
 

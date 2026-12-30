@@ -19,17 +19,19 @@ package org.apache.ignite.util.migration;
 
 import java.io.IOException;
 import java.net.Socket;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.apache.ignite.Ignition;
+import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.configuration.ClientConnectorConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
@@ -63,6 +65,7 @@ import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.events.EventType.EVT_CACHE_QUERY_OBJECT_READ;
 import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_JVM_PID;
+import static org.apache.ignite.testframework.GridTestUtils.runMultiThreaded;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /** Shared cluster fixture and helpers for category-specific migration integration tests. */
@@ -90,11 +93,11 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
     /** Thin-client port of the first remote destination server. */
     private static final int DEST_CLIENT_PORT = 10900;
 
-    /** Processes hosting individual server nodes. */
-    private final List<GridJavaProcess> serverProcesses = new ArrayList<>();
+    /** Both cluster starters register each process before waiting for it to become ready. */
+    private final ConcurrentLinkedQueue<GridJavaProcess> serverProcesses = new ConcurrentLinkedQueue<>();
 
-    /** Number of nodes in each test cluster. */
-    protected static final int CLUSTER_NODES = 2;
+    /** Reserve indices 0 and 1 for source servers even when a test starts just one. */
+    private static final int DEST_IDX = 2;
 
     /** Test cluster loopback address. */
     private static final String LOOPBACK_HOST = "127.0.0.1";
@@ -115,7 +118,7 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
 
     /** {@inheritDoc} */
     @Override public String getTestIgniteInstanceName(int idx) {
-        return idx < CLUSTER_NODES ? SRC + "-" + idx : DEST + "-" + (idx - CLUSTER_NODES);
+        return idx < DEST_IDX ? SRC + "-" + idx : DEST + "-" + (idx - DEST_IDX);
     }
 
     /** {@inheritDoc} */
@@ -135,11 +138,14 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
 
         cfg.setPeerClassLoadingEnabled(true);
 
-        if (isMultiJvm() && serverNode) {
+        // Control clients must not bind a port reserved for a server still starting in the other cluster.
+        if (serverNode) {
             int clientPort = name.startsWith(DEST) ? DEST_CLIENT_PORT : SRC_CLIENT_PORT;
 
             cfg.setClientConnectorConfiguration(new ClientConnectorConfiguration().setPort(clientPort + nodeIdx).setPortRange(0));
         }
+        else
+            cfg.setClientConnectorConfiguration(null);
 
         cfg.setIncludeEventTypes(EVT_CACHE_QUERY_OBJECT_READ);
 
@@ -162,18 +168,18 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
     /** {@inheritDoc} */
     @Override protected void afterTest() throws Exception {
         try {
-            if (src != null)
-                src.close();
-
-            if (dest != null)
-                dest.close();
+            U.close(src, log);
+            U.close(dest, log);
 
             for (GridJavaProcess proc : serverProcesses)
-                proc.kill();
-
-            serverProcesses.clear();
+                U.close(proc::kill, log);
 
             stopAllGrids();
+
+            for (GridJavaProcess proc : serverProcesses)
+                assertFalse("Server JVM still running: " + proc.getPid(), proc.getProcess().isAlive());
+
+            serverProcesses.clear();
         }
         finally {
             cleanPersistenceDir();
@@ -182,12 +188,20 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
         }
     }
 
-    /** Starts source and destination clusters with the configured node count. */
+    /** Starts one server per cluster to avoid extra JVMs when the test does not depend on partition ownership or backups. */
     protected void startClusters() throws Exception {
-        if (isMultiJvm()) {
-            src = startRemoteCluster(SRC);
-            dest = startRemoteCluster(DEST);
+        startClusters(1, 1);
+    }
 
+    /** Starts independent clusters concurrently and waits for both starters before teardown can run. */
+    protected void startClusters(int srcCnt, int destCnt) throws Exception {
+        runMultiThreaded(List.of(() -> src = startCluster(SRC, srcCnt), () -> dest = startCluster(DEST, destCnt)), "cluster-starter");
+
+        // Store both clients before checking the topology so teardown can close them even if a server failed to join.
+        assertTrue("Source servers did not join", awaitServerCount(src, srcCnt));
+        assertTrue("Destination servers did not join", awaitServerCount(dest, destCnt));
+
+        if (isMultiJvm()) {
             // All servers run locally. Discovery exposes their PIDs without deploying a compute job to each JVM.
             Set<Integer> pids = new HashSet<>();
 
@@ -198,33 +212,28 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
                     assertTrue("Expected a separate server JVM: " + node.id(), pids.add(node.attribute(ATTR_JVM_PID)));
             }
         }
-        else {
-            startGridsMultiThreaded(0, CLUSTER_NODES);
-
-            src = grid(SRC + "-0");
-
-            startGridsMultiThreaded(CLUSTER_NODES, CLUSTER_NODES);
-
-            dest = grid(DEST + "-0");
-
-            assertEquals(CLUSTER_NODES, src.cluster().forServers().nodes().size());
-            assertEquals(CLUSTER_NODES, dest.cluster().forServers().nodes().size());
-        }
 
         assertTrue(Collections.disjoint(src.cluster().nodes(), dest.cluster().nodes()));
     }
 
-    /** Starts isolated servers and a local client for test setup and assertions. */
-    private IgniteEx startRemoteCluster(String prefix) throws Exception {
-        for (int i = 0; i < CLUSTER_NODES; i++)
+    /** Waits for the local node to observe the expected number of servers. */
+    static boolean awaitServerCount(IgniteEx cluster, int cnt) throws Exception {
+        return waitForCondition(() -> cluster.cluster().forServers().nodes().size() == cnt, 30_000);
+    }
+
+    /** Returns a local server or a control client connected to the isolated server JVMs. */
+    private IgniteEx startCluster(String prefix, int cnt) throws Exception {
+        if (!isMultiJvm()) {
+            int idx = SRC.equals(prefix) ? 0 : DEST_IDX;
+
+            return cnt == 1 ? startGrid(idx) : (IgniteEx)startGridsMultiThreaded(idx, cnt);
+        }
+
+        // Each additional server discovers the cluster through its first server's fixed port.
+        for (int i = 0; i < cnt; i++)
             startServerProcess(prefix + '-' + i);
 
-        IgniteEx client = (IgniteEx)Ignition.start(getConfiguration(prefix + "-control").setClientMode(true));
-
-        assertTrue("Servers did not join " + prefix,
-            waitForCondition(() -> client.cluster().forServers().nodes().size() == CLUSTER_NODES, 30_000));
-
-        return client;
+        return (IgniteEx)Ignition.start(getConfiguration(prefix + "-control").setClientMode(true));
     }
 
     /** Starts one Ignite server in a dedicated JVM using the test framework's standard node runner. */
@@ -242,16 +251,21 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
 
         serverProcesses.add(proc);
 
-        assertTrue("Server did not start [name=" + name + ", port=" + clientPort + ']', waitForCondition(() -> {
-            assertTrue("Server process exited: " + name, proc.getProcess().isAlive());
+        boolean started = waitForCondition(
+            () -> {
+                assertTrue("Server process exited: " + name, proc.getProcess().isAlive());
 
-            try (Socket ignored = new Socket(LOOPBACK_HOST, clientPort)) {
-                return true;
-            }
-            catch (IOException ignored) {
-                return false;
-            }
-        }, 30_000));
+                try (Socket ignored = new Socket(LOOPBACK_HOST, clientPort)) {
+                    return true;
+                }
+                catch (IOException ignored) {
+                    return false;
+                }
+            },
+            30_000
+        );
+
+        assertTrue("Server did not start [name=" + name + ", port=" + clientPort + ']', started);
     }
 
     /** @return Additional classpath for source server JVMs, if required by the test. */
@@ -313,6 +327,11 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
     /** Parses the supplied migration options together with the default connection arguments. */
     protected static IgniteMigrationConfiguration migrationOptions(String... args) {
         return IgniteToIgniteMigrationCommandLine.parse(F.concat(DEFAULT_CONNECTION_ARGS, args));
+    }
+
+    /** Uses a small affinity partition count so tests with a handful of entries do not scan hundreds of empty partitions. */
+    protected static <K, V> CacheConfiguration<K, V> smallCache(String name) {
+        return new CacheConfiguration<K, V>(name).setAffinity(new RendezvousAffinityFunction(false, 16));
     }
 
     /** Test destination that uses an existing connection and delegates entity checks to the test. */

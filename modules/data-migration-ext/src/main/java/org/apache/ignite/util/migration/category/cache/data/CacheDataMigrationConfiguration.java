@@ -72,7 +72,7 @@ public class CacheDataMigrationConfiguration {
     private boolean useDataStreamer;
 
     /** Streamer options shared by user caches and data structures. */
-    final StreamerArguments streamer;
+    private final StreamerArguments streamer;
 
     /** @param streamer Options from the sibling {@code --streamer-*} argument group. */
     public CacheDataMigrationConfiguration(StreamerArguments streamer) {
@@ -90,47 +90,52 @@ public class CacheDataMigrationConfiguration {
     }
 
     /** @return Maximum entries per batch. */
-    public int batchSize() {
+    public int getBatchSize() {
         return batchSize;
     }
 
     /** @return Reader worker count. */
-    public int readThreads() {
+    public int getReadThreads() {
         return readThreads;
     }
 
     /** @return Writer worker count. */
-    public int writeThreads() {
+    public int getWriteThreads() {
         return writeThreads;
     }
 
     /** @return Maximum queued batches. */
-    public int queueCapacity() {
+    public int getQueueCapacity() {
         return queueCapacity;
     }
 
     /** @return Read entries per second, or zero. */
-    public int readLimitInSec() {
+    public int getReadLimitInSec() {
         return readLimitInSec;
     }
 
     /** @return Write entries per second, or zero. */
-    public int writeLimitInSec() {
+    public int getWriteLimitInSec() {
         return writeLimitInSec;
     }
 
     /** @return Whether source expiry is ignored. */
-    public boolean skipExpireTime() {
+    public boolean isSkipExpireTime() {
         return skipExpireTime;
     }
 
     /** @return Whether source conflict versions are ignored. */
-    public boolean skipCdcInfo() {
+    public boolean isSkipCdcInfo() {
         return skipCdcInfo;
     }
 
     /** @return Whether to load data using a data streamer. */
-    public boolean useDataStreamer() {
+    public boolean isUseDataStreamer() {
         return useDataStreamer;
+    }
+
+    /** @return Streamer settings shared by user caches and data structures. */
+    public StreamerArguments getStreamer() {
+        return streamer;
     }
 }

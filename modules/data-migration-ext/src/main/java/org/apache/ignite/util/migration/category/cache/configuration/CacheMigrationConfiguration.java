@@ -48,9 +48,29 @@ public class CacheMigrationConfiguration {
     /** Transformer applied after source selection. */
     private Function<CacheConfiguration<?, ?>, CacheConfiguration<?, ?>> cacheCfgTransformer = Function.identity();
 
+    /** @return Comma-separated cache group and ungrouped cache names. */
+    public String getGroupNames() {
+        return groupNames;
+    }
+
+    /** @return Whether to create missing caches and keep existing ones. */
+    public boolean isCreateIfNotExists() {
+        return createIfNotExists;
+    }
+
+    /** @return Whether destination cache creation is disabled. */
+    public boolean isSkipCreation() {
+        return skipCreation;
+    }
+
     /** @return Whether to skip separately serialized cache configuration fields. */
-    public boolean skipCacheConfigEnrichment() {
+    public boolean isSkipEnrichment() {
         return skipEnrichment;
+    }
+
+    /** @return Selected names after preparation, or an empty set for all user caches. */
+    public Set<String> getSelected() {
+        return selected;
     }
 
     /** Prepares the lookup set once, before reading source descriptors. */
@@ -70,18 +90,8 @@ public class CacheMigrationConfiguration {
     }
 
     /** @return Cache configuration transformer. */
-    Function<CacheConfiguration<?, ?>, CacheConfiguration<?, ?>> cacheConfigurationTransformer() {
+    public Function<CacheConfiguration<?, ?>, CacheConfiguration<?, ?>> getCacheConfigurationTransformer() {
         return cacheCfgTransformer;
-    }
-
-    /** @return Whether existing destination caches are accepted. */
-    public boolean createCacheIfNotExists() {
-        return createIfNotExists;
-    }
-
-    /** @return Whether destination cache creation is disabled. */
-    public boolean skipCacheCreation() {
-        return skipCreation;
     }
 
     /** @param transformer Cache configuration transformer. */

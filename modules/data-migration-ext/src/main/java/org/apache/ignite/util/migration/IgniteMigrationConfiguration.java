@@ -37,11 +37,11 @@ public class IgniteMigrationConfiguration {
 
     /** DataStreamer settings use a separate CLI prefix. */
     @NestedArguments
-    final StreamerArguments streamer = new StreamerArguments();
+    private final StreamerArguments streamer = new StreamerArguments();
 
     /** Cache data transfer settings. */
     @NestedArguments
-    final CacheDataMigrationConfiguration cacheData = new CacheDataMigrationConfiguration(streamer);
+    private final CacheDataMigrationConfiguration cacheData = new CacheDataMigrationConfiguration(streamer);
 
     /** Metastorage migration settings. */
     @NestedArguments
@@ -49,64 +49,139 @@ public class IgniteMigrationConfiguration {
 
     /** */
     @Argument(description = "Source IgniteConfiguration XML file", example = "file")
-    String srcClientNodeConfig;
+    private String srcClientNodeConfig;
 
     /** */
     @Argument(description = "Source thin client addresses", example = "host:port[,host:port,...]")
-    String srcThin;
+    private String srcThin;
 
     /** */
     @Argument(description = "Source ClientConfiguration XML file", example = "file")
-    String srcThinConfig;
+    private String srcThinConfig;
 
     /** */
     @Argument(description = "Destination IgniteConfiguration XML file", example = "file")
-    String destClientNodeConfig;
+    private String destClientNodeConfig;
 
     /** */
     @Argument(description = "Destination thin client addresses", example = "host:port[,host:port,...]")
-    String destThin;
+    private String destThin;
 
     /** */
     @Argument(description = "Destination ClientConfiguration XML file", example = "file")
-    String destThinConfig;
+    private String destThinConfig;
 
     /** */
     @Argument(description = "Custom IgniteMigrationConsumer class name", example = "class")
-    String destination;
+    private String destination;
 
     /** */
     @Argument(optional = true, description = "Cache configuration transformer class name", example = "class")
-    String cacheConfigTransformer;
+    private String cacheConfigTransformer;
 
     /** */
     @Argument(optional = true, description = "Transformer parameters", example = "key=value[,key=value,...]")
-    String cacheConfigTransformerParameters;
+    private String cacheConfigTransformerParameters;
 
     /** */
     @Argument(optional = true, description = "Skip binary metadata registration")
-    boolean skipBinaryMetadata;
+    private boolean skipBinaryMetadata;
 
     /** */
     @Argument(optional = true, description = "Skip type mapping registration")
-    boolean skipMappings;
+    private boolean skipMappings;
 
     /** */
     @Argument(description = "Skip data structure migration")
-    boolean skipDataStructures;
+    private boolean skipDataStructures;
 
     /** */
     @Argument(description = "Overwrite existing data structures on the destination")
-    boolean overwriteDataStructures;
+    private boolean overwriteDataStructures;
 
-    /** @return Shared cache selection and name mapping. */
+    /** @return Cache selection and creation settings. */
     public CacheMigrationConfiguration getCache() {
         return cache;
     }
 
-    /** @return Metastorage transfer settings. */
+    /** @return DataStreamer settings. */
+    public StreamerArguments getStreamer() {
+        return streamer;
+    }
+
+    /** @return Cache data transfer settings. */
+    public CacheDataMigrationConfiguration getCacheData() {
+        return cacheData;
+    }
+
+    /** @return Metastorage selection and exclusion settings. */
     public MetastorageMigrationConfiguration getMetastorage() {
         return metastorage;
+    }
+
+    /** @return Path to the source client node XML configuration. */
+    public String getSrcClientNodeConfig() {
+        return srcClientNodeConfig;
+    }
+
+    /** @return Comma-separated source thin client addresses. */
+    public String getSrcThin() {
+        return srcThin;
+    }
+
+    /** @return Path to the source thin client XML configuration. */
+    public String getSrcThinConfig() {
+        return srcThinConfig;
+    }
+
+    /** @return Path to the destination client node XML configuration. */
+    public String getDestClientNodeConfig() {
+        return destClientNodeConfig;
+    }
+
+    /** @return Comma-separated destination thin client addresses. */
+    public String getDestThin() {
+        return destThin;
+    }
+
+    /** @return Path to the destination thin client XML configuration. */
+    public String getDestThinConfig() {
+        return destThinConfig;
+    }
+
+    /** @return Class name of the custom migration consumer. */
+    public String getDestination() {
+        return destination;
+    }
+
+    /** @return Cache configuration transformer class name. */
+    public String getCacheConfigTransformer() {
+        return cacheConfigTransformer;
+    }
+
+    /** @return Comma-separated transformer parameters. */
+    public String getCacheConfigTransformerParameters() {
+        return cacheConfigTransformerParameters;
+    }
+
+    /** @return Whether to skip binary metadata registration. */
+    public boolean isSkipBinaryMetadata() {
+        return skipBinaryMetadata;
+    }
+
+    /** @return Whether to skip type mapping registration. */
+    public boolean isSkipMappings() {
+        return skipMappings;
+    }
+
+    /** @return Whether to skip data structure migration. */
+    public boolean isSkipDataStructures() {
+        return skipDataStructures;
+    }
+
+    /** @return Whether to overwrite existing data structures on the destination. */
+    public boolean isOverwriteDataStructures() {
+        return overwriteDataStructures;
     }
 
     /** Command-line options applied to each new streamer. */
@@ -134,6 +209,36 @@ public class IgniteMigrationConfiguration {
         /** */
         @Argument(optional = true, description = "DataStreamer flush interval in milliseconds (0 disables automatic flush)")
         private Integer autoFlushFrequency;
+
+        /** @return Whether the streamer may overwrite existing entries. */
+        public boolean isAllowOverwrite() {
+            return allowOverwrite;
+        }
+
+        /** @return Buffer size per node, or {@code null} for the streamer default. */
+        public Integer getPerNodeBufferSize() {
+            return perNodeBufferSize;
+        }
+
+        /** @return Concurrent operations per node, or {@code null} for the streamer default. */
+        public Integer getPerNodeParallelOperations() {
+            return perNodeParallelOperations;
+        }
+
+        /** @return Buffer size per thread, or {@code null} for the streamer default. */
+        public Integer getPerThreadBufferSize() {
+            return perThreadBufferSize;
+        }
+
+        /** @return Timeout in milliseconds, {@code -1} for no limit, or {@code null} for the streamer default. */
+        public Integer getTimeout() {
+            return timeout;
+        }
+
+        /** @return Flush interval in milliseconds, {@code 0} to disable automatic flushing, or {@code null} for the streamer default. */
+        public Integer getAutoFlushFrequency() {
+            return autoFlushFrequency;
+        }
 
         /** Rejects invalid options before any data is written. */
         void validate(boolean enabled, boolean overwriteDataStructures) {

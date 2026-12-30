@@ -69,7 +69,7 @@ public abstract class AbstractCacheConfigurationsTransferrer<SRC>
         Map<String, String> dstNames = new HashMap<>();
 
         for (CacheConfigurationMigrationEntity item : sourceCaches()) {
-            CacheConfiguration<?, ?> cacheCfg = mCfg.cacheConfigurationTransformer().apply(item.configuration());
+            CacheConfiguration<?, ?> cacheCfg = mCfg.getCacheConfigurationTransformer().apply(item.configuration());
 
             if (cacheCfg == null) {
                 info("Skipped cache [sourceName='" + item.sourceName() + "', reason='configuration transformer returned null'].");
@@ -91,7 +91,7 @@ public abstract class AbstractCacheConfigurationsTransferrer<SRC>
                 cacheCfg,
                 item.sql(),
                 item.type(),
-                mCfg.createCacheIfNotExists()
+                mCfg.isCreateIfNotExists()
             ));
         }
     }
@@ -106,7 +106,7 @@ public abstract class AbstractCacheConfigurationsTransferrer<SRC>
             return;
         }
 
-        if (mCfg.skipCacheCreation()) {
+        if (mCfg.isSkipCreation()) {
             info("Destination cache creation is disabled.");
 
             return;

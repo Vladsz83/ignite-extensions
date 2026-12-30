@@ -18,10 +18,12 @@
 package org.apache.ignite.util.migration;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCheckedException;
@@ -29,7 +31,6 @@ import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.cache.CachePeekMode;
 import org.apache.ignite.client.IgniteClient;
-import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.processors.cache.IgniteInternalCache;
 import org.apache.ignite.internal.util.typedef.internal.U;
@@ -50,6 +51,7 @@ import static org.apache.ignite.internal.IgniteKernal.NL;
 import static org.apache.ignite.internal.IgniteKernal.SITE;
 import static org.apache.ignite.internal.IgniteVersionUtils.COPYRIGHT;
 import static org.apache.ignite.internal.IgniteVersionUtils.VER;
+import static org.apache.ignite.internal.util.lang.ClusterNodeFunc.nodeIds;
 
 /** Connects migration endpoints and runs the data category transferrers. */
 public class IgniteToIgniteMigration {
@@ -147,12 +149,12 @@ public class IgniteToIgniteMigration {
         if (!mCfg.skipMappings && supports(to, IgniteMigrationCategory.TYPE_MAPPING, mCfg, log))
             new TypeMappingsTransferrer(src, log).transfer(to);
 
-        CacheConfigurationsTransferrer cacheCfgTransferrer = new CacheConfigurationsTransferrer(src, mCfg.getCache(), log);
+        CacheConfigurationsTransferrer cacheCfgTransferrer = new CacheConfigurationsTransferrer(src, mCfg.cache, log);
 
         boolean cacheCfgSupported = supports(to, IgniteMigrationCategory.CACHE_CONFIGURATION, mCfg, log);
         boolean cacheEntrySupported = supports(to, IgniteMigrationCategory.CACHE_ENTRY, mCfg, log);
 
-        if (cacheCfgSupported && !mCfg.getCache().skipCacheCreation() && to.origin() instanceof IgniteClient) {
+        if (cacheCfgSupported && !mCfg.cache.skipCacheCreation() && to.origin() instanceof IgniteClient) {
             log.warning("Thin destination supports only a subset of cache configuration properties. " +
                 "Unsupported settings, including cache store, interceptor and eviction settings, will not be copied.");
         }
@@ -171,7 +173,7 @@ public class IgniteToIgniteMigration {
 
         if (!mCfg.skipDataStructures && to.origin() instanceof IgniteEx dest && cacheEntrySupported) {
             if (cacheCfgSupported) {
-                structuresTransferrer = new DataStructuresTransferrer(src, log, mCfg.cacheData, mCfg.getCache().skipCacheCreation(),
+                structuresTransferrer = new DataStructuresTransferrer(src, log, mCfg.cacheData, mCfg.cache.skipCacheCreation(),
                     mCfg.overwriteDataStructures);
 
                 structuresTransferrer.prepare(dest);
@@ -185,7 +187,7 @@ public class IgniteToIgniteMigration {
         boolean metastorageSupported = supports(to, IgniteMigrationCategory.METASTORAGE_ENTRY, mCfg, log);
 
         if (metastorageSupported)
-            new MetastorageTransferrer(src, log, mCfg.getMetastorage()).transfer(to);
+            new MetastorageTransferrer(src, log, mCfg.metastorage).transfer(to);
 
         if (cacheEntrySupported)
             new CacheDataTransferrer(src, log, mCfg.cacheData, preparedCaches).transfer(to);
@@ -195,7 +197,7 @@ public class IgniteToIgniteMigration {
 
         if (metastorageSupported) {
             try {
-                new SqlViewsTransferrer(src, log, mCfg.getMetastorage()).transfer(to);
+                new SqlViewsTransferrer(src, log, mCfg.metastorage).transfer(to);
             }
             catch (RuntimeException e) {
                 log.warning("SQL views could not be transferred; cache data migration has completed.", e);
@@ -259,8 +261,7 @@ public class IgniteToIgniteMigration {
             "views, dynamic cluster settings, SQL-created flags and data-structure state are not transferred. " +
             "Thin cache configuration is limited to ClientCacheConfiguration properties.");
 
-        ThinClientCacheConfigurationsTransferrer cacheTransferrer =
-            new ThinClientCacheConfigurationsTransferrer(src, mCfg.getCache(), log);
+        ThinClientCacheConfigurationsTransferrer cacheTransferrer = new ThinClientCacheConfigurationsTransferrer(src, mCfg.cache, log);
 
         Set<Integer> transferredTypeIds = Collections.emptySet();
 
@@ -321,22 +322,13 @@ public class IgniteToIgniteMigration {
             !(dest instanceof Ignite || dest instanceof IgniteClient))
             return false;
 
-        return !Collections.disjoint(serverNodeIds(src), serverNodeIds(dest));
+        return !Collections.disjoint(new HashSet<>(serverNodeIds(src)), serverNodeIds(dest));
     }
 
     /** Gets server node IDs exposed by either endpoint type. */
-    private static Set<java.util.UUID> serverNodeIds(Object origin) {
-        Set<java.util.UUID> res = new HashSet<>();
-
-        if (origin instanceof Ignite ignite) {
-            for (ClusterNode node : ignite.cluster().forServers().nodes())
-                res.add(node.id());
-        }
-        else {
-            for (ClusterNode node : ((IgniteClient)origin).cluster().forServers().nodes())
-                res.add(node.id());
-        }
-
-        return res;
+    private static Collection<UUID> serverNodeIds(Object origin) {
+        return origin instanceof Ignite ignite
+            ? nodeIds(ignite.cluster().forServers().nodes())
+            : nodeIds(((IgniteClient)origin).cluster().forServers().nodes());
     }
 }

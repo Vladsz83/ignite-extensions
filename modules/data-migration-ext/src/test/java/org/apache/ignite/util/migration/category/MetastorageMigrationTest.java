@@ -105,8 +105,7 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
         assertNull(dest.context().distributedMetastorage().read("migration.other"));
         assertNull(dest.context().distributedMetastorage().read("secret.password"));
         assertNull(dest.context().distributedMetastorage().read("Config.SkipMe"));
-        assertEquals(dest.cluster().id(), ((ClusterIdAndTag)dest.context().distributedMetastorage()
-            .read(CLUSTER_ID_TAG_KEY)).id());
+        assertEquals(dest.cluster().id(), ((ClusterIdAndTag)dest.context().distributedMetastorage().read(CLUSTER_ID_TAG_KEY)).id());
     }
 
     /** Tests that wildcard selection includes portable keys and views and respects explicit exclusions. */
@@ -127,10 +126,8 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
         assertTrue(srcKeys.contains(CLUSTER_ID_TAG_KEY));
         assertTrue(srcKeys.stream().anyMatch(key -> key.startsWith("ignite.internal.sql.view.")));
 
-        MetastorageMigrationConfiguration cfg = migrationOptions("--metastorage-keys", "*").getMetastorage();
-
+        MetastorageMigrationConfiguration cfg = metastorageOptions("--metastorage-keys", "*");
         Set<String> transferred = new HashSet<>();
-
         TestConsumer consumer = new TestConsumer(transferred, e -> transferred.add((String)((Map.Entry<?, ?>)e).getKey()));
 
         new MetastorageTransferrer(src, log, cfg).transfer(consumer);
@@ -141,8 +138,8 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
 
         assertEquals(srcKeys, transferred);
 
-        cfg = migrationOptions("--metastorage-keys", "*", "--metastorage-skip-keys", "migration.first",
-            "--metastorage-skip-prefixes", "migration.second").getMetastorage();
+        cfg = metastorageOptions("--metastorage-keys", "*", "--metastorage-skip-keys", "migration.first",
+            "--metastorage-skip-prefixes", "migration.second");
 
         transferred.clear();
 

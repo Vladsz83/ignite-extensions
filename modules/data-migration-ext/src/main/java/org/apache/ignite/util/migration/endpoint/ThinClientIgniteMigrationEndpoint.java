@@ -212,8 +212,8 @@ public class ThinClientIgniteMigrationEndpoint implements IgniteMigrationConsume
     }
 
     /** Creates a type-mismatch exception with the expected and actual classes. */
-    private static IgniteException typeMismatch(String subject, Class<?> expected, Object actual) {
-        return new IgniteException("Unexpected type for " + subject + " [expected=" + expected.getName() +
+    private static IgniteException typeMismatch(String subj, Class<?> expected, Object actual) {
+        return new IgniteException("Unexpected type for " + subj + " [expected=" + expected.getName() +
             ", actual=" + (actual == null ? "null" : actual.getClass().getName()) + "].");
     }
 }
