@@ -35,6 +35,7 @@ import javax.cache.expiry.CreatedExpiryPolicy;
 import javax.cache.expiry.Duration;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteException;
+import org.apache.ignite.Ignition;
 import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.binary.BinaryType;
 import org.apache.ignite.cache.CacheAtomicityMode;
@@ -47,6 +48,7 @@ import org.apache.ignite.cluster.ClusterState;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.events.CacheQueryReadEvent;
+import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.processors.cache.CacheConflictResolutionManager;
 import org.apache.ignite.internal.processors.cache.CacheObjectValueContext;
 import org.apache.ignite.internal.processors.cache.GridCacheManagerAdapter;
@@ -60,7 +62,9 @@ import org.apache.ignite.plugin.AbstractTestPluginProvider;
 import org.apache.ignite.plugin.PluginContext;
 import org.apache.ignite.util.migration.AbstractMigrationTest;
 import org.apache.ignite.util.migration.IgniteMigrationConfiguration;
+import org.apache.ignite.util.migration.category.cache.data.CacheDataTransferrer;
 import org.apache.ignite.util.migration.category.cache.data.CacheMigrationEntry;
+import org.apache.ignite.util.migration.category.cache.data.ThinClientCacheDataTransferrer;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
@@ -70,7 +74,6 @@ import static org.apache.ignite.internal.util.typedef.X.hasCause;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.testframework.GridTestUtils.cartesianProduct;
 import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assume.assumeTrue;
 
@@ -118,8 +121,8 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
     }
 
     /** Activates persistent clusters before migration endpoint connections open. */
-    @Override protected void startClusters() throws Exception {
-        super.startClusters();
+    @Override protected void startClusters(int srcCnt, int destCnt) throws Exception {
+        super.startClusters(srcCnt, destCnt);
 
         if (!srcInMem)
             src.cluster().state(ClusterState.ACTIVE);
@@ -148,13 +151,12 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
     /** Triggers the failure while two readers feed a single-slot queue. */
     private Throwable checkWorkerFailure(Runnable onEntry) throws Exception {
-        // The test consumer replaces the destination. Only the source client and storage mode affect this scenario.
+        // Fix the destination parameters to speed up the test: the test consumer replaces the destination.
         assumeTrue(destInMem && destThick);
 
         startClusters();
 
-        IgniteCache<Integer, Integer> cache = src.createCache(new CacheConfiguration<Integer, Integer>("worker-failure")
-            .setAffinity(new RendezvousAffinityFunction(false, 16)));
+        IgniteCache<Integer, Integer> cache = src.createCache(smallCache("worker-failure"));
 
         for (int i = 0; i < 100; i++)
             cache.put(i, i);
@@ -180,9 +182,13 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
     /** Tests that both clusters expose the same primitive and custom values after migration. */
     @Test
     public void testSimpleMigration() throws Exception {
+        // Run in memory to speed up the test: value conversion depends on the client pair, not persistence.
+        // testBinaryMetadataExpiryAndVersions covers all storage modes.
+        assumeTrue(srcInMem && destInMem);
+
         startClusters();
 
-        IgniteCache<Integer, Object> mixed = src.createCache(new CacheConfiguration<>("mixed"));
+        IgniteCache<Integer, Object> mixed = src.createCache(smallCache("mixed"));
 
         mixed.put(1, 10);
         mixed.put(2, 20);
@@ -198,7 +204,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         mixed.put(4, id);
         mixed.put(5, bytes);
 
-        IgniteCache<String, String> strings = src.createCache(new CacheConfiguration<String, String>("strings"));
+        IgniteCache<String, String> strings = src.createCache(smallCache("strings"));
 
         strings.put("first", "hello");
         strings.put("second", "world");
@@ -226,26 +232,35 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         // Run in memory to speed up the test: partition scheduling depends on affinity and source client type, not persistence.
         assumeTrue(srcInMem && destInMem);
 
-        startClusters();
+        // Both clusters need separate primary and backup owners.
+        startClusters(2, 2);
+
+        int thinChunkSize = ThinClientCacheDataTransferrer.PARTITION_TASK_CHUNK_SIZE;
 
         CacheConfiguration<Integer, Integer> cfg = new CacheConfiguration<Integer, Integer>("partition-scan")
-            .setAffinity(new RendezvousAffinityFunction(false, 32))
+            .setAffinity(new RendezvousAffinityFunction(false, thinChunkSize))
             .setBackups(1);
 
         IgniteCache<Integer, Integer> cache = src.createCache(cfg);
 
+        // Put all sparse keys beyond the first chunk of both readers.
+        int lastPart = Math.max(CacheDataTransferrer.PARTITION_TASK_CHUNK_SIZE, thinChunkSize);
+
         IgniteCache<Integer, Integer> sparse = src.createCache(new CacheConfiguration<Integer, Integer>("partition-sparse")
-            .setAffinity(new RendezvousAffinityFunction(false, 64))
+            .setAffinity(new RendezvousAffinityFunction(false, lastPart + 1))
             .setBackups(1));
 
         for (int i = 0; i < 500; i++)
             cache.put(i, i * 2);
 
-        for (int i = 0; i < 17; i++)
+        int batchSize = 16;
+        List<Integer> sparseKeys = partitionKeys(sparse, lastPart, batchSize + 1, 0);
+
+        for (int i : sparseKeys)
             sparse.put(i, i * 3);
 
         IgniteMigrationConfiguration migration = migrationOptions("--cache-data-read-threads", "4", "--cache-data-write-threads", "2",
-            "--cache-data-batch-size", "16", "--cache-data-queue-capacity", "1", "--cache-data-skip-cdc-info");
+            "--cache-data-batch-size", Integer.toString(batchSize), "--cache-data-queue-capacity", "1", "--cache-data-skip-cdc-info");
 
         migrate(srcThick, destThick, migration);
 
@@ -258,21 +273,23 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         IgniteCache<Integer, Integer> sparseCopy = dest.cache("partition-sparse");
 
-        assertEquals(17, sparseCopy.size());
+        assertEquals(sparseKeys.size(), sparseCopy.size());
 
-        for (int i = 0; i < 17; i++)
+        for (int i : sparseKeys)
             assertEquals(Integer.valueOf(i * 3), sparseCopy.get(i));
     }
 
     /** Tests that binary schemas and available entry metadata survive migration across cache atomicity modes. */
     @Test
     public void testBinaryMetadataExpiryAndVersions() throws Exception {
-        startClusters();
+        // Keep primary and backup replicas in every storage mode to exercise metadata propagation.
+        startClusters(2, 2);
 
         for (CacheAtomicityMode mode : CacheAtomicityMode.values()) {
             String name = "records-" + mode;
 
             CacheConfiguration<Integer, CustomData> cacheCfg = new CacheConfiguration<Integer, CustomData>(name)
+                .setAffinity(new RendezvousAffinityFunction(false, 32))
                 .setAtomicityMode(mode)
                 .setBackups(1)
                 .setExpiryPolicyFactory(CreatedExpiryPolicy.factoryOf(new Duration(TimeUnit.MINUTES, 5)));
@@ -333,8 +350,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         startClusters();
 
-        IgniteCache<Integer, String> cache = src.createCache(new CacheConfiguration<Integer, String>("rate-limited")
-            .setAffinity(new RendezvousAffinityFunction(false, 16)));
+        IgniteCache<Integer, String> cache = src.createCache(smallCache("rate-limited"));
 
         for (int key = 0; key < 4; key++)
             cache.put(key, "value-" + key);
@@ -359,9 +375,11 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         assumeTrue(srcInMem && destInMem);
 
         startClusters();
+        setDataCenterId(src, (byte)1);
 
-        IgniteCache<Integer, String> cache = src.createCache(new CacheConfiguration<Integer, String>("skip-expiry"))
-            .withExpiryPolicy(CreatedExpiryPolicy.factoryOf(new Duration(TimeUnit.MINUTES, 5)).create());
+        IgniteCache<Integer, String> cache = src.createCache(smallCache("skip-expiry"));
+
+        cache = cache.withExpiryPolicy(new CreatedExpiryPolicy(new Duration(TimeUnit.MINUTES, 5)));
 
         for (int key = 0; key < 10; key++)
             cache.put(key, "value-" + key);
@@ -389,39 +407,48 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             assertTrue("Source entry should have expiry [key=" + key + ']', srcRow.get1() > System.currentTimeMillis());
             assertEquals("Destination entry should have no expiry [key=" + key + ']', 0L, (long)destRow.get1());
 
-            if (srcThick)
-                assertNotEquals(srcRow.get2(), destRow.get2());
+            assertEquals(1, srcRow.get2().dataCenterId());
+            assertEquals(0, destRow.get2().dataCenterId());
         }
     }
 
     /** Tests that skipping one metadata attribute preserves the other on both destination types. */
     @Test
     public void testIndependentMetadataFlags() throws Exception {
+        // Run in memory to speed up the test: testBinaryMetadataExpiryAndVersions covers all storage modes.
+        // Only thick sources expose both expiration times and conflict versions.
         assumeTrue(srcThick && srcInMem && destInMem);
 
         startClusters();
+        setDataCenterId(src, (byte)1);
 
         for (boolean skipVer : List.of(true, false)) {
             String name = skipVer ? "preserve-expiry" : "preserve-version";
             String flag = skipVer ? "--cache-data-skip-cdc-info" : "--cache-data-skip-expire-time";
 
-            src.createCache(new CacheConfiguration<Integer, String>(name))
-                .withExpiryPolicy(new CreatedExpiryPolicy(new Duration(TimeUnit.MINUTES, 5))).put(1, "value");
+            src.createCache(smallCache(name)).withExpiryPolicy(new CreatedExpiryPolicy(new Duration(TimeUnit.MINUTES, 5))).put(1, "value");
 
             migrate(true, destThick, migrationOptions("--cache-group-names", name, flag));
 
             T2<Long, GridCacheVersion> from = row(src, name, 1);
             T2<Long, GridCacheVersion> to = row(dest, name, 1);
 
-            if (skipVer) {
-                assertNotEquals(from.get2(), to.get2());
+            assertEquals(1, from.get2().dataCenterId());
+            assertEquals(skipVer ? 0 : 1, to.get2().dataCenterId());
+
+            if (skipVer)
                 assertTrue(Math.abs(from.get1() - to.get1()) < TimeUnit.SECONDS.toMillis(1));
-            }
             else {
                 assertEquals(from.get2(), to.get2());
                 assertEquals(0L, (long)to.get1());
             }
         }
+    }
+
+    /** Distinguishes versions even when clusters started in parallel generate identical counters. */
+    private static void setDataCenterId(IgniteEx node, byte dcId) {
+        node.compute(node.cluster().forServers()).broadcast(() ->
+            ((IgniteEx)Ignition.localIgnite()).context().cache().context().versions().dataCenterId(dcId));
     }
 
     /** Tests that scans run on the primary nodes and distribute reads across source servers. */
@@ -430,10 +457,11 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         // Run in memory to speed up the test: primary scan routing depends on affinity and client type, not persistence.
         assumeTrue(srcInMem && destInMem);
 
-        startClusters();
+        // Use one destination server to speed up the test: only the source needs separate primary and backup nodes.
+        startClusters(2, 1);
 
         IgniteCache<Integer, String> cache = src.createCache(new CacheConfiguration<Integer, String>("routing")
-            .setBackups(1));
+            .setAffinity(new RendezvousAffinityFunction(false, 32)).setBackups(1));
 
         for (int key = 0; key < 64; key++)
             cache.put(key, "value");
@@ -472,7 +500,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         }
 
         assertTrue(nonPrimary.toString(), nonPrimary.isEmpty());
-        assertEquals(CLUSTER_NODES, reads.size());
+        assertEquals(2, reads.size());
         assertEquals(64, reads.values().stream().mapToInt(AtomicInteger::get).sum());
     }
 
@@ -508,9 +536,10 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         assumeTrue(srcInMem && destInMem);
         assumeTrue(destThick);
 
-        startClusters();
+        // Use one source server to speed up the test: per-node streamer buffers are tested on both destination servers.
+        startClusters(1, 2);
 
-        IgniteCache<Integer, String> cache = src.createCache(new CacheConfiguration<>("streamer"));
+        IgniteCache<Integer, String> cache = src.createCache(smallCache("streamer"));
 
         for (int key = 0; key < 150; key++)
             cache.put(key, "value-" + key);
@@ -527,8 +556,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             assertEquals("value-" + key, dest.cache("streamer").get(key));
 
         if (srcThick) {
-            src.createCache(new CacheConfiguration<Integer, String>("streamer-metadata").setGroupName("metadata"))
-                .put(1, "value");
+            src.createCache(smallCache("streamer-metadata").setGroupName("metadata")).put(1, "value");
 
             IgniteMigrationConfiguration rejectCfg = migrationOptions("--cache-data-use-data-streamer", "--cache-data-skip-expire-time",
                 "--cache-group-names", "metadata");
@@ -551,17 +579,17 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
     /** Tests that DataStreamer can overwrite binary values without their Java classes on destination servers. */
     @Test
     public void testDataStreamerOverwriteWithoutValueClass() throws Exception {
-        // DataStreamer requires a thick destination; binary handling does not depend on persistence.
+        // Run in memory to speed up the test: binary handling does not depend on persistence. DataStreamer requires a thick destination.
         assumeTrue(srcInMem && destInMem && destThick);
 
-        startClusters();
+        // Use one source server to speed up the test: class isolation is checked on both destination servers.
+        startClusters(1, 2);
 
         String typeName = "migration.unavailable.Value";
 
         assertThrows(log, () -> Class.forName(typeName), ClassNotFoundException.class, typeName);
 
-        CacheConfiguration<Integer, Object> cacheCfg = new CacheConfiguration<Integer, Object>("streamer-binary")
-            .setAffinity(new RendezvousAffinityFunction(false, 16));
+        CacheConfiguration<Integer, Object> cacheCfg = smallCache("streamer-binary");
 
         IgniteCache<Integer, Object> cache = src.createCache(cacheCfg);
 
@@ -592,7 +620,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             }
         });
 
-        assertEquals(CLUSTER_NODES, clsAvailable.size());
+        assertEquals(2, clsAvailable.size());
         assertFalse("Value class must be absent on every destination server", clsAvailable.contains(true));
 
         BinaryObject migrated = dest.cache("streamer-binary").<Integer, BinaryObject>withKeepBinary().get(1);
@@ -613,7 +641,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         startClusters();
 
-        src.createCache(new CacheConfiguration<Integer, String>("versions")).put(1, "value");
+        src.createCache(smallCache("versions")).put(1, "value");
 
         assertThrows(
             log,
@@ -632,14 +660,14 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
     /** Tests that empty caches can migrate without a conflict resolver, with or without DataStreamer. */
     @Test
     public void testEmptyCacheWithoutConflictResolver() throws Exception {
-        // Resolver validation requires thick endpoints and does not depend on the clusters' storage mode.
+        // Run in memory to speed up the test: resolver validation requires thick endpoints but does not depend on storage mode.
         assumeTrue(srcInMem && destInMem && srcThick && destThick);
 
         pluginProvider = null;
 
         startClusters();
 
-        src.createCache(new CacheConfiguration<Integer, String>("empty-versions"));
+        src.createCache(smallCache("empty-versions"));
 
         IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
 
@@ -657,12 +685,13 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
     /** Tests that DataStreamer rejects expiry preservation before creating destination caches. */
     @Test
     public void testDataStreamerExpiryValidation() throws Exception {
-        // DataStreamer requires a thick destination; only a thick source exposes expiry. Storage mode does not affect validation.
+        // Run in memory to speed up the test: storage mode does not affect validation.
+        // DataStreamer requires a thick destination, and only a thick source exposes expiration times.
         assumeTrue(srcInMem && destInMem && srcThick && destThick);
 
         startClusters();
 
-        src.createCache(new CacheConfiguration<Integer, String>("expiry-validation"))
+        src.createCache(smallCache("expiry-validation"))
             .withExpiryPolicy(CreatedExpiryPolicy.factoryOf(new Duration(TimeUnit.MINUTES, 5)).create())
             .put(1, "value");
 
@@ -708,7 +737,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         CustomData val = new CustomData("query-entity", 7, "London");
 
-        src.createCache(new CacheConfiguration<Integer, CustomData>("query-entity-cache")
+        src.createCache(smallCache("query-entity-cache")
             .setSqlSchema("PUBLIC").setSqlEscapeAll(true).setQueryEntities(List.of(entity))).put(1, val);
 
         IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
@@ -739,7 +768,12 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         startClusters();
 
-        IgniteCache<Integer, Integer> srcCache = src.createCache(new CacheConfiguration<>("migration-conflict"));
+        // The resolver compares values only when the versions originate from different data centers.
+        setDataCenterId(src, dcId(SRC));
+        setDataCenterId(dest, dcId(DEST));
+
+        IgniteCache<Integer, Integer> srcCache = src.createCache(smallCache("migration-conflict"));
+
         srcCache.put(1, 1);
 
         IgniteMigrationConfiguration cfg = migrationOptions("--cache-create-if-not-exists");
@@ -753,9 +787,16 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         srcCache.put(1, 2);
         destCache.put(1, 3);
 
+        assertEquals(3, (int)destCache.get(1));
+
         migrate(srcThick, destThick, cfg);
 
         assertEquals(3, (int)destCache.get(1));
+    }
+
+    /** Returns the data center ID used by both the version manager and the conflict resolver. */
+    private static byte dcId(String name) {
+        return name.startsWith(SRC) ? (byte)1 : (byte)2;
     }
 
     /** Installs a conflict resolver with distinct source and destination data center IDs. */
@@ -769,14 +810,6 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         @SuppressWarnings("unchecked")
         @Override public <T> T createComponent(PluginContext ctx, Class<T> cls) {
             return cls == CacheConflictResolutionManager.class ? (T)new CdcConflictResolutionManager<>(dcId(ctx.grid().name())) : null;
-        }
-
-        /**
-         * @param name Ignite name.
-         * @return Datacenter id.
-         */
-        private static byte dcId(String name) {
-            return name.startsWith(SRC) ? (byte)1 : (byte)2;
         }
     }
 

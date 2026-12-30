@@ -50,11 +50,11 @@ import static org.apache.ignite.internal.processors.cache.query.GridCacheQueryTy
 
 /** */
 public class CacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteEx> {
+    /** Number of partition tasks generated at a time. */
+    public static final int PARTITION_TASK_CHUNK_SIZE = 256;
+
     /** Maximum incomplete cache batches a reader may keep before queuing the oldest batch for writing. */
     private static final int MAX_PENDING_CACHE_BATCHES_PER_READER = 8;
-
-    /** Number of partition tasks generated at a time. */
-    private static final int PARTITION_TASK_CHUNK_SIZE = 256;
 
     /** Lazily generated partition tasks. */
     private PartitionTaskScheduler partitionTasks;
@@ -115,7 +115,7 @@ public class CacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteEx>
             int part = task.get2();
 
             batch = readEntries(cache, part, partitionTasks.taskCnt,
-                () -> readCursor(origin, cache, part, configuration().skipExpireTime()), batch, Function.identity());
+                () -> readCursor(origin, cache, part, configuration().isSkipExpireTime()), batch, Function.identity());
 
             if (!batch.isEmpty())
                 pending.put(cache, batch);

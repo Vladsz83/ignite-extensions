@@ -138,9 +138,9 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
                 this.cacheNameMap.put(cache.sourceName(), cache.configuration().getName());
         }
 
-        this.batches = new ArrayBlockingQueue<>(mCfg.queueCapacity());
-        this.readLimiter = new BasicRateLimiter(mCfg.readLimitInSec());
-        this.writeLimiter = new BasicRateLimiter(mCfg.writeLimitInSec());
+        this.batches = new ArrayBlockingQueue<>(mCfg.getQueueCapacity());
+        this.readLimiter = new BasicRateLimiter(mCfg.getReadLimitInSec());
+        this.writeLimiter = new BasicRateLimiter(mCfg.getWriteLimitInSec());
     }
 
     /** {@inheritDoc} */
@@ -157,11 +157,13 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         }
 
         // Cap concurrent readers when throttling so low read limits do not open excessive scan cursors.
-        int readThreads = mCfg.readLimitInSec() == 0
-            ? mCfg.readThreads()
-            : Math.min(mCfg.readThreads(), mCfg.readLimitInSec());
+        int readThreads = mCfg.getReadThreads();
+        int readLimit = mCfg.getReadLimitInSec();
 
-        int workers = readThreads + mCfg.writeThreads();
+        if (readLimit > 0)
+            readThreads = Math.min(readThreads, readLimit);
+
+        int workers = readThreads + mCfg.getWriteThreads();
 
         readers.set(readThreads);
 
@@ -244,7 +246,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
 
     /** @return Whether this source supplies conflict versions that must be preserved. */
     protected boolean preserveConflictVersions() {
-        return sourceProvidesEntryMetadata() && !mCfg.skipCdcInfo();
+        return sourceProvidesEntryMetadata() && !mCfg.isSkipCdcInfo();
     }
 
     /** Reads assigned source scans into the bounded writer queue. */
@@ -288,7 +290,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
 
     /** Creates a batch for the mapped destination cache. */
     final CacheMigrationBatch newBatch(String srcCache) {
-        return new CacheMigrationBatch(cacheNameMap.get(srcCache), mCfg.batchSize());
+        return new CacheMigrationBatch(cacheNameMap.get(srcCache), mCfg.getBatchSize());
     }
 
     /** Queues a pending batch if it contains entries. */
@@ -330,9 +332,9 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
                 cnt++;
                 batch.add(convert.apply(entry));
 
-                if (batch.entries.size() == mCfg.batchSize()) {
+                if (batch.entries.size() == mCfg.getBatchSize()) {
                     batches.put(batch);
-                    batch = new CacheMigrationBatch(batch.cacheName, mCfg.batchSize());
+                    batch = new CacheMigrationBatch(batch.cacheName, mCfg.getBatchSize());
                 }
             }
         }
@@ -398,7 +400,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
             try {
                 res.skipStore(true);
 
-                mCfg.streamer.applyTo(res);
+                mCfg.getStreamer().applyTo(res);
 
                 return res;
             }
@@ -429,8 +431,8 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
 
         boolean keepVer = preserveConflictVersions();
 
-        if (mCfg.useDataStreamer()) {
-            if (keepVer || !mCfg.skipExpireTime() && entryBatch.hasExpireTime) {
+        if (mCfg.isUseDataStreamer()) {
+            if (keepVer || !mCfg.isSkipExpireTime() && entryBatch.hasExpireTime) {
                 throw new IgniteException("DataStreamer cannot preserve cache entry metadata. " +
                     "Use '--cache-data-skip-cdc-info' and '--cache-data-skip-expire-time', or disable DataStreamer.");
             }
@@ -449,11 +451,11 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
                 "Use '--cache-data-skip-cdc-info' to ignore source versions.");
         }
 
-        if (keepVer || !mCfg.skipExpireTime() && entryBatch.hasExpireTime) {
+        if (keepVer || !mCfg.isSkipExpireTime() && entryBatch.hasExpireTime) {
             Map<KeyCacheObject, GridCacheDrInfo> batch = new LinkedHashMap<>();
 
             for (CacheMigrationEntry entry : entryBatch.entries) {
-                long expire = mCfg.skipExpireTime() || entry.expireTime() == null ? 0 : entry.expireTime();
+                long expire = mCfg.isSkipExpireTime() || entry.expireTime() == null ? 0 : entry.expireTime();
 
                 if (expire > 0 && expire <= System.currentTimeMillis())
                     continue;
@@ -489,7 +491,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
             }
         }
         else {
-            if (!mCfg.skipExpireTime() && sourceProvidesEntryMetadata())
+            if (!mCfg.isSkipExpireTime() && sourceProvidesEntryMetadata())
                 destCache = destCache.withExpiryPolicy(new ModifiedExpiryPolicy(Duration.ETERNAL));
 
             try {
@@ -535,7 +537,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
                         entryBatch.cacheName + "'].");
                 }
 
-                long expire = mCfg.skipExpireTime() || entry.expireTime() == null ? 0 : entry.expireTime();
+                long expire = mCfg.isSkipExpireTime() || entry.expireTime() == null ? 0 : entry.expireTime();
 
                 if (expire > 0 && expire <= System.currentTimeMillis())
                     continue;
@@ -549,10 +551,10 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
             return;
         }
 
-        boolean hasExpiry = !mCfg.skipExpireTime() && entryBatch.hasExpireTime;
+        boolean hasExpiry = !mCfg.isSkipExpireTime() && entryBatch.hasExpireTime;
 
         if (!hasExpiry) {
-            if (!mCfg.skipExpireTime() && sourceProvidesEntryMetadata())
+            if (!mCfg.isSkipExpireTime() && sourceProvidesEntryMetadata())
                 cache = cache.withExpirePolicy(new ModifiedExpiryPolicy(Duration.ETERNAL));
 
             if (entries.size() == 1) {
