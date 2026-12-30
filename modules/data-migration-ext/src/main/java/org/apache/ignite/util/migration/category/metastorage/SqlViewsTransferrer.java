@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import org.apache.ignite.IgniteCheckedException;
@@ -63,7 +64,7 @@ public class SqlViewsTransferrer extends AbstractCategoryTransferrer<IgniteEx, T
 
         try {
             origin.context().distributedMetastorage().iterate(VIEW_PREFIX, (key, val) -> {
-                if (mCfg.filters().stream().noneMatch(filter -> filter.test(key)))
+                if (!mCfg.excluded(key.toLowerCase(Locale.ROOT)))
                     records.put(key, val);
             });
         }
@@ -71,12 +72,16 @@ public class SqlViewsTransferrer extends AbstractCategoryTransferrer<IgniteEx, T
             throw new IgniteException("Failed to read SQL view definitions.", e);
         }
 
+        if (records.isEmpty())
+            return;
+
         if (!(dest.origin() instanceof IgniteEx dst)) {
             records.forEach((key, val) -> transferEntity(dest, new T2<>(key, val)));
 
             return;
         }
 
+        // The metastorage value is opaque outside Ignite Core. The system view exposes the schema, name and SQL text.
         SystemView<SqlViewView> sysViews = origin.context().systemView().view(SchemaManager.SQL_VIEWS_VIEW);
 
         if (sysViews == null)
@@ -84,41 +89,28 @@ public class SqlViewsTransferrer extends AbstractCategoryTransferrer<IgniteEx, T
 
         List<SqlViewView> views = new ArrayList<>();
 
-        Map<String, Serializable> srcRecords = new TreeMap<>(records);
-
-        for (SqlViewView view : sysViews) {
-            String key = viewKey(view.schema(), view.name());
-
-            if (records.remove(key) != null)
-                views.add(view);
-        }
-
-        if (!records.isEmpty())
-            throw new IgniteException("Source SQL view definitions are not registered [keys=" + records.keySet() + "].");
-
         try {
-            for (Iterator<SqlViewView> it = views.iterator(); it.hasNext();) {
-                SqlViewView view = it.next();
-
+            for (SqlViewView view : sysViews) {
                 String key = viewKey(view.schema(), view.name());
+                Serializable srcView = records.remove(key);
+
+                if (srcView == null)
+                    continue;
 
                 Serializable dstView = dst.context().distributedMetastorage().read(key);
 
                 if (dstView == null)
-                    continue;
-
-                if (dstView.equals(srcRecords.get(key))) {
+                    views.add(view);
+                else if (dstView.equals(srcView))
                     info("Skipped identical destination SQL view [schema='" + view.schema() + "', view='" + view.name() + "'].");
-
-                    it.remove();
-                }
                 else {
                     log.warning("Skipped SQL view because a different destination view already exists [schema='" + view.schema() +
                         "', view='" + view.name() + "'].");
-
-                    it.remove();
                 }
             }
+
+            if (!records.isEmpty())
+                log.warning("Skipped unregistered source SQL views [keys=" + records.keySet() + "].");
 
             while (!views.isEmpty()) {
                 boolean progress = false;
@@ -167,7 +159,7 @@ public class SqlViewsTransferrer extends AbstractCategoryTransferrer<IgniteEx, T
             }
         }
         catch (IgniteCheckedException e) {
-            throw new IgniteException("Failed to create destination SQL view.", e);
+            throw new IgniteException("Failed to read destination SQL view metadata.", e);
         }
     }
 

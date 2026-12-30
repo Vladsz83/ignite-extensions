@@ -17,15 +17,12 @@
 
 package org.apache.ignite.util.migration.category;
 
-import java.util.Collections;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.apache.ignite.internal.processors.cluster.ClusterIdAndTag;
 import org.apache.ignite.util.migration.AbstractMigrationTest;
 import org.apache.ignite.util.migration.IgniteMigrationConfiguration;
-import org.apache.ignite.util.migration.category.metastorage.MetastorageKeyFilter;
 import org.apache.ignite.util.migration.category.metastorage.MetastorageMigrationConfiguration;
 import org.apache.ignite.util.migration.category.metastorage.MetastorageTransferrer;
 import org.apache.ignite.util.migration.category.metastorage.SqlViewsTransferrer;
@@ -42,7 +39,7 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
     /** Graceful shutdown key. */
     private static final String GRACEFUL_SHUTDOWN_KEY = "ignite.internal.graceful.shutdown";
 
-    /** */
+    /** Tests that the default migration copies SQL views but preserves destination settings and identity. */
     @Test
     public void testMetastorage() throws Exception {
         startClusters();
@@ -84,7 +81,7 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
         assertFalse(srcIdentity.id().equals(destIdentity.id()));
     }
 
-    /** */
+    /** Tests that exclusions override selected keys and prefixes regardless of case. */
     @Test
     public void testMetastorageKeyFilters() throws Exception {
         startClusters();
@@ -95,17 +92,11 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
         src.context().distributedMetastorage().write("migration.prefix.entry", "prefix-value");
         src.context().distributedMetastorage().write("migration.other", "not-selected");
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.getMetastorage().setIncludedKeys(List.of("migration.keep", "secret.password", CLUSTER_ID_TAG_KEY));
-        cfg.getMetastorage().setIncludedPrefixes(List.of("Config.", "migration.prefix."));
+        IgniteMigrationConfiguration cfg = migrationOptions("--metastorage-keys", "migration.keep,secret.password," + CLUSTER_ID_TAG_KEY,
+            "--metastorage-prefixes", "Config.,migration.prefix.", "--metastorage-skip-keys", "SECRET.Password",
+            "--metastorage-skip-prefixes", "config.");
 
         dest.context().distributedMetastorage().write("migration.keep", "old");
-
-        cfg.getMetastorage().filter(new MetastorageKeyFilter(
-            Collections.singleton("SECRET.Password"),
-            Collections.singletonList("config.")
-        ));
 
         migrate(true, true, cfg);
 
@@ -118,7 +109,7 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
             .read(CLUSTER_ID_TAG_KEY)).id());
     }
 
-    /** Checks that wildcard selection includes portable keys and views and respects explicit exclusions. */
+    /** Tests that wildcard selection includes portable keys and views and respects explicit exclusions. */
     @Test
     public void testMetastorageWildcard() throws Exception {
         startClusters();
@@ -136,9 +127,7 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
         assertTrue(srcKeys.contains(CLUSTER_ID_TAG_KEY));
         assertTrue(srcKeys.stream().anyMatch(key -> key.startsWith("ignite.internal.sql.view.")));
 
-        MetastorageMigrationConfiguration cfg = new MetastorageMigrationConfiguration();
-
-        cfg.setIncludedKeys(List.of("*"));
+        MetastorageMigrationConfiguration cfg = migrationOptions("--metastorage-keys", "*").getMetastorage();
 
         Set<String> transferred = new HashSet<>();
 
@@ -152,7 +141,8 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
 
         assertEquals(srcKeys, transferred);
 
-        cfg.filter(new MetastorageKeyFilter(List.of("migration.first"), List.of("migration.second")));
+        cfg = migrationOptions("--metastorage-keys", "*", "--metastorage-skip-keys", "migration.first",
+            "--metastorage-skip-prefixes", "migration.second").getMetastorage();
 
         transferred.clear();
 
@@ -165,7 +155,7 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
         assertEquals(srcKeys, transferred);
     }
 
-    /** Wildcard migration preserves the destination identity and permits a subsequent migration. */
+    /** Tests that wildcard migration preserves the destination identity and permits a subsequent migration. */
     @Test
     public void testWildcardPreservesDestinationIdentity() throws Exception {
         startClusters();
@@ -174,9 +164,7 @@ public class MetastorageMigrationTest extends AbstractMigrationTest {
 
         src.context().distributedMetastorage().write("migration.wildcard", "value");
 
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
-
-        cfg.getMetastorage().setIncludedKeys(List.of("*"));
+        IgniteMigrationConfiguration cfg = migrationOptions("--metastorage-keys", "*");
 
         migrate(true, true, cfg);
 

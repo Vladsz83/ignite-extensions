@@ -22,14 +22,13 @@ import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.processors.cache.CacheObjectUtils;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.persistence.CacheDataRow;
 import org.apache.ignite.lang.IgniteClosure;
 import org.apache.ignite.resources.IgniteInstanceResource;
 
-/** Cache entry to migration entry reader and transformer. */
-public class CacheEntryMigrationReader implements IgniteClosure<Cache.Entry<Object, Object>, CacheMigrationEntry> {
+/** Reads entry metadata on the server that owns the scanned partition. */
+class CacheEntryMigrationReader implements IgniteClosure<Cache.Entry<Object, Object>, CacheMigrationEntry> {
     /** */
     private static final long serialVersionUID = 0L;
 
@@ -47,7 +46,7 @@ public class CacheEntryMigrationReader implements IgniteClosure<Cache.Entry<Obje
      * @param cacheName Source cache name.
      * @param skipExpireTime Whether the source expiration timestamp is ignored.
      */
-    public CacheEntryMigrationReader(String cacheName, boolean skipExpireTime) {
+    CacheEntryMigrationReader(String cacheName, boolean skipExpireTime) {
         this.cacheName = cacheName;
         this.skipExpireTime = skipExpireTime;
     }
@@ -56,26 +55,20 @@ public class CacheEntryMigrationReader implements IgniteClosure<Cache.Entry<Obje
     @Override public CacheMigrationEntry apply(Cache.Entry<Object, Object> entry) {
         GridCacheContext<Object, Object> ctx = ((IgniteEx)ignite).cachex(cacheName).context();
 
-        ctx.shared().database().checkpointReadLock();
-
         try {
+            // Scan entries lack the version and absolute expiry. Even when skipping expiry, do not copy stale rows
+            // that have expired but have not yet been removed from the partition.
             CacheDataRow row = ctx.offheap().read(ctx, ctx.toCacheKeyObject(entry.getKey()));
 
             if (row == null || row.expireTime() > 0 && row.expireTime() <= System.currentTimeMillis())
                 return null;
 
-            return new CacheMigrationEntry(
-                CacheObjectUtils.unwrapBinaryIfNeeded(ctx.cacheObjectContext(), row.key(), true, false),
-                CacheObjectUtils.unwrapBinaryIfNeeded(ctx.cacheObjectContext(), row.value(), true, false),
-                !skipExpireTime && row.expireTime() > 0 ? row.expireTime() : null,
-                row.version()
-            );
+            Long expireTime = skipExpireTime || row.expireTime() == 0 ? null : row.expireTime();
+
+            return new CacheMigrationEntry(entry.getKey(), entry.getValue(), expireTime, row.version());
         }
         catch (IgniteCheckedException e) {
             throw new IgniteException("Failed to read migration row [cache='" + cacheName + "'].", e);
-        }
-        finally {
-            ctx.shared().database().checkpointReadUnlock();
         }
     }
 }

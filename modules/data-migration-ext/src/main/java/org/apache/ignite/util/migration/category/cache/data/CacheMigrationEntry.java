@@ -31,39 +31,21 @@ public class CacheMigrationEntry {
     private final Object key;
 
     /** */
-    private final @Nullable Object val;
+    private final Object val;
 
     /** Absolute expiration timestamp, or {@code null} for an eternal entry. */
     private final @Nullable Long expireTime;
 
     /** Original version, including the other-cluster version when present. */
-    private final GridCacheVersion ver;
+    private final @Nullable GridCacheVersion ver;
 
     /**
      * @param key Key.
      * @param val Value.
      * @param expireTime Expiration timestamp, or {@code null} for an eternal entry.
-     * @param ver Source version.
+     * @param ver Source version, or {@code null} for a thin source.
      */
-    public CacheMigrationEntry(Object key, @Nullable Object val, @Nullable Long expireTime, GridCacheVersion ver) {
-        this(null, key, val, expireTime, ver);
-    }
-
-    /**
-     * @param cacheName Destination cache name.
-     * @param key Key.
-     * @param val Value.
-     * @param expireTime Expiration timestamp, or {@code null} for an eternal entry.
-     * @param ver Source version.
-     */
-    public CacheMigrationEntry(
-        @Nullable String cacheName,
-        Object key,
-        @Nullable Object val,
-        @Nullable Long expireTime,
-        GridCacheVersion ver
-    ) {
-        this.cacheName = cacheName;
+    CacheMigrationEntry(Object key, Object val, @Nullable Long expireTime, @Nullable GridCacheVersion ver) {
         this.key = Objects.requireNonNull(key, "key");
         this.val = Objects.requireNonNull(val, "value");
         this.expireTime = expireTime;
@@ -86,7 +68,7 @@ public class CacheMigrationEntry {
     }
 
     /** @return Value. */
-    public @Nullable Object value() {
+    public Object value() {
         return val;
     }
 
@@ -95,8 +77,8 @@ public class CacheMigrationEntry {
         return expireTime;
     }
 
-    /** @return Source version. */
-    public GridCacheVersion version() {
+    /** @return Source version, or {@code null} for a thin source. */
+    public @Nullable GridCacheVersion version() {
         return ver;
     }
 }

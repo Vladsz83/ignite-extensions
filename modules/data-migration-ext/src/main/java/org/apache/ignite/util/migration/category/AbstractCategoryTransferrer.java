@@ -59,11 +59,6 @@ public abstract class AbstractCategoryTransferrer<SRC, E> {
         this.log = log;
     }
 
-    /** @return Data category. */
-    public final IgniteMigrationCategory category() {
-        return category;
-    }
-
     /**
      * Transfers data to the destination.
      *
@@ -72,11 +67,11 @@ public abstract class AbstractCategoryTransferrer<SRC, E> {
     public final void transfer(IgniteMigrationConsumer<?> dest) {
         long start = System.nanoTime();
 
-        info("Starting category transfer [category=" + category() + "].");
+        info("Starting category transfer [category=" + category + "].");
 
         doTransfer(dest);
 
-        info("Finished category transfer [category=" + category() + ", elapsedMs="
+        info("Finished category transfer [category=" + category + ", elapsedMs="
             + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) + "].");
     }
 
@@ -88,21 +83,9 @@ public abstract class AbstractCategoryTransferrer<SRC, E> {
         if (entity == null)
             return;
 
-        dest.accept(category(), entity);
-
-        onEntityAccepted(dest, entity);
+        dest.accept(category, entity);
 
         info("Transferred " + entityDescription(entity) + '.');
-    }
-
-    /**
-     * Called once an entity has been accepted by the destination.
-     *
-     * @param dest Migration destination.
-     * @param entity Entity written to the destination.
-     */
-    protected void onEntityAccepted(IgniteMigrationConsumer<?> dest, E entity) {
-        // No-op.
     }
 
     /** Returns the category-specific description for an entity transfer log. */

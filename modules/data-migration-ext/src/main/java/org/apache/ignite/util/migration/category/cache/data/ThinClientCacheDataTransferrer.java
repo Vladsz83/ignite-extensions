@@ -17,7 +17,6 @@
 
 package org.apache.ignite.util.migration.category.cache.data;
 
-import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -26,24 +25,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
-import javax.cache.Cache;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.binary.BinaryType;
-import org.apache.ignite.cache.query.QueryCursor;
 import org.apache.ignite.cache.query.ScanQuery;
-import org.apache.ignite.client.ClientAffinityConfiguration;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.internal.binary.BinaryObjectEx;
 import org.apache.ignite.internal.binary.BinaryTypeImpl;
+import org.apache.ignite.internal.binary.BinaryUtils;
 import org.apache.ignite.internal.processors.cache.CacheType;
 import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.util.migration.IgniteMigrationCategory;
 import org.apache.ignite.util.migration.IgniteMigrationConsumer;
-import org.apache.ignite.util.migration.category.cache.configuration.CacheConfigurationMigrationEntity;
+import org.apache.ignite.util.migration.category.cache.configuration.ThinClientCacheConfigurationsTransferrer;
 import org.apache.ignite.util.migration.category.type.TypeMappingMigrationEntity;
 import org.jetbrains.annotations.Nullable;
 
@@ -66,17 +62,14 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
     /** Per-type registration locks. */
     private final Map<Integer, Object> metadataLocks = new ConcurrentHashMap<>();
 
-    /** Completed partition and whole-cache scans. */
-    private final AtomicInteger completedTasks = new AtomicInteger();
-
     /** Lazy scan task scheduler. */
-    private ThinScanTaskScheduler scanScheduler;
+    private final ThinScanTaskScheduler scanScheduler;
 
     /**
      * @param src Connected source.
      * @param log Logger.
      * @param cfg Migration settings.
-     * @param preparedCaches Caches to transfer.
+     * @param preparedCaches Selected caches and their original partition counts.
      * @param skipBinaryMeta Whether binary metadata creation is disabled.
      * @param skipTypeMappings Whether mapping registration is disabled.
      * @param transferredTypeIds Binary type IDs already registered at the destination by prior channels, or {@code null}.
@@ -85,18 +78,20 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
         IgniteClient src,
         IgniteLogger log,
         CacheDataMigrationConfiguration cfg,
-        List<CacheConfigurationMigrationEntity> preparedCaches,
+        ThinClientCacheConfigurationsTransferrer preparedCaches,
         boolean skipBinaryMeta,
         boolean skipTypeMappings,
         @Nullable Collection<Integer> transferredTypeIds
     ) {
-        super(src, log, cfg, preparedCaches, CacheType.USER);
+        super(src, log, cfg, preparedCaches.cachesConfigurations(), CacheType.USER);
 
         this.skipBinaryMeta = skipBinaryMeta;
         this.skipTypeMappings = skipTypeMappings;
 
         if (transferredTypeIds != null)
             this.registeredTypeIds.addAll(transferredTypeIds);
+
+        scanScheduler = new ThinScanTaskScheduler(sourceCacheNames(), preparedCaches, log);
     }
 
     /** {@inheritDoc} */
@@ -104,28 +99,13 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
         log.warning("Thin client source scans do not expose entry versions or expiry timestamps; source entry metadata " +
             "cannot be preserved.");
 
-        List<T2<String, Integer>> caches = new ArrayList<>(sourceCacheNames().size());
-
-        for (String cache : sourceCacheNames()) {
-            ClientAffinityConfiguration aff = origin.cache(cache).getConfiguration().getAffinityConfiguration();
-
-            int parts = aff == null ? -1 : aff.getPartitions();
-
-            if (parts <= 0)
-                log.warning("Source partition count is unavailable; scanning the entire cache [cache='" + cache + "'].");
-
-            caches.add(new T2<>(cache, parts));
-        }
-
-        scanScheduler = new ThinScanTaskScheduler(caches);
-
-        info("Prepared thin-client scan tasks [tasks=" + scanScheduler.taskCount() + ", configuredReaders=" +
+        info("Prepared thin-client scan tasks [tasks=" + scanScheduler.taskCnt + ", configuredReaders=" +
             configuration().readThreads() + "].");
     }
 
     /** {@inheritDoc} */
     @Override void read(IgniteMigrationConsumer<?> dest) throws InterruptedException, IgniteInterruptedCheckedException {
-        Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<Object> visited = skipBinaryMeta && skipTypeMappings ? null : Collections.newSetFromMap(new IdentityHashMap<>());
         CacheMigrationBatch batch = null;
         String batchCache = null;
         T2<String, Integer> task;
@@ -160,42 +140,52 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
         int part,
         IgniteMigrationConsumer<?> dest,
         CacheMigrationBatch batch,
-        Set<Object> visited
+        @Nullable Set<Object> visited
     ) throws InterruptedException, IgniteInterruptedCheckedException {
         ScanQuery<Object, Object> qry = new ScanQuery<>();
 
         if (part >= 0)
             qry.setPartition(part);
 
-        QueryCursor<Cache.Entry<Object, Object>> cursor = origin.cache(srcCache).withKeepBinary().query(qry);
-
         try {
-            batch = readEntries(cursor, batch, entry -> {
-                visited.clear();
+            return readEntries(
+                srcCache,
+                part,
+                scanScheduler.taskCnt,
+                () -> origin.cache(srcCache).withKeepBinary().query(qry),
+                batch,
+                entry -> {
+                    if (visited != null) {
+                        visited.clear();
+                        registerBinaryValue(dest, entry.getKey(), visited);
+                        registerBinaryValue(dest, entry.getValue(), visited);
+                    }
 
-                registerBinaryValue(dest, entry.getKey(), visited);
-                registerBinaryValue(dest, entry.getValue(), visited);
-
-                return new CacheMigrationEntry(entry.getKey(), entry.getValue(), null, null);
-            });
+                    return new CacheMigrationEntry(entry.getKey(), entry.getValue(), null, null);
+                }
+            );
         }
         catch (IgniteException e) {
             throw new IgniteException("Failed to scan source cache [cache='" + srcCache + "', partition=" + part + "].", e);
         }
-
-        if (completedTasks.incrementAndGet() == scanScheduler.taskCount())
-            info("Finished source caches scans [tasks=" + scanScheduler.taskCount() + ", entries=" + entriesRead() + "].");
-
-        return batch;
     }
 
-    /** Registers metadata recursively for a binary object and any nested objects in its fields. */
+    /**
+     * Registers binary types discovered during a thin-client scan. Even a known outer type can contain new nested types.
+     * Ignite's unwrapping utilities do not expose a visitor for nested binary objects, so we traverse fields and
+     * containers explicitly to discover their types without deserializing user objects.
+     */
     private void registerBinaryValue(IgniteMigrationConsumer<?> dest, Object val, Set<Object> visited) {
         if (val == null || !visited.add(val))
             return;
 
-        if (val instanceof BinaryObject binary) {
-            BinaryType type = binary instanceof BinaryObjectEx ? ((BinaryObjectEx)binary).rawType() : binary.type();
+        // BinaryArray implements BinaryObject but exposes its elements through the raw array, not fields.
+        if (val instanceof Object[] || BinaryUtils.isBinaryArray(val)) {
+            for (Object item : BinaryUtils.rawArrayFromBinary(val))
+                registerBinaryValue(dest, item, visited);
+        }
+        else if (val instanceof BinaryObject binary) {
+            BinaryType type = binary instanceof BinaryObjectEx ex ? ex.rawType() : binary.type();
 
             if (type == null)
                 return;
@@ -207,24 +197,21 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
                 registerBinaryValue(dest, binary.field(field), visited);
         }
         else if (val instanceof Map<?, ?> map) {
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                registerBinaryValue(dest, entry.getKey(), visited);
-                registerBinaryValue(dest, entry.getValue(), visited);
-            }
+            map.forEach((key, value) -> {
+                registerBinaryValue(dest, key, visited);
+                registerBinaryValue(dest, value, visited);
+            });
         }
-        else if (val instanceof Iterable<?> iterable) {
-            for (Object item : iterable)
-                registerBinaryValue(dest, item, visited);
-        }
-        else if (val.getClass().isArray() && !val.getClass().getComponentType().isPrimitive()) {
-            for (int i = 0; i < Array.getLength(val); i++)
-                registerBinaryValue(dest, Array.get(val, i), visited);
-        }
+        else if (val instanceof Iterable<?> items)
+            items.forEach(item -> registerBinaryValue(dest, item, visited));
     }
 
     /** Registers one type's binary schema and any Java class mapping available to the migration process. */
     private void registerBinaryType(IgniteMigrationConsumer<?> dest, BinaryTypeImpl type) {
         int typeId = type.metadata().typeId();
+
+        if (registeredTypeIds.contains(typeId))
+            return;
 
         Object mux = metadataLocks.computeIfAbsent(typeId, id -> new Object());
 
@@ -241,8 +228,12 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
 
             TypeMappingMigrationEntity mapping = skipTypeMappings ? null : sourceTypeMapping(typeId, type.typeName());
 
-            if (mapping != null)
-                registerTypeMapping(dest, mapping);
+            if (mapping != null) {
+                dest.accept(IgniteMigrationCategory.TYPE_MAPPING, mapping);
+
+                info("Transferred type mapping [name='" + mapping.typeName() + "', typeId=" + typeId +
+                    ", platformId=" + mapping.platformId() + "].");
+            }
 
             registeredTypeIds.add(typeId);
         }
@@ -260,22 +251,6 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
         }
 
         return null;
-    }
-
-    /** Registers a source mapping through the destination receiver contract. */
-    private void registerTypeMapping(IgniteMigrationConsumer<?> dest, TypeMappingMigrationEntity mapping) {
-        if (dest.origin() instanceof IgniteClient && mapping.platformId() != JAVA_ID) {
-            log.warning("Thin client cannot register a non-Java platform mapping, leaving it unmapped " +
-                "[platformId=" + mapping.platformId() + ", typeName='" + mapping.typeName() + "'].");
-
-            return;
-        }
-
-        dest.accept(IgniteMigrationCategory.TYPE_MAPPING, mapping);
-
-        info("Transferred type mapping [name='" + mapping.typeName() + "', typeId=" + mapping.typeId() +
-            ", platformId=" + mapping.platformId() + ", destination=" +
-            dest.origin().getClass().getSimpleName() + "].");
     }
 
     /** Produces bounded partition tasks while rotating between caches in chunks. */
@@ -310,20 +285,28 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
         /** Exclusive partition end for the current cache chunk. */
         private int endPart;
 
-        /** @param caches Selected caches. */
-        private ThinScanTaskScheduler(List<T2<String, Integer>> caches) {
+        /**
+         * @param caches Selected caches.
+         * @param src Source configuration reader with the original partition counts.
+         * @param log Migration logger.
+         */
+        private ThinScanTaskScheduler(Set<String> caches, ThinClientCacheConfigurationsTransferrer src, IgniteLogger log) {
             int tasks = 0;
             int maxParts = 0;
 
-            for (T2<String, Integer> cache : caches) {
-                if (cache.get2() <= 0) {
-                    wholeCaches.add(cache);
+            for (String cache : caches) {
+                int parts = src.partitions(cache);
+
+                if (parts <= 0) {
+                    log.warning("Source partition count is unavailable; scanning the entire cache [cache='" + cache + "'].");
+
+                    wholeCaches.add(new T2<>(cache, -1));
                     tasks++;
                 }
                 else {
-                    partitionedCaches.add(cache);
-                    tasks += cache.get2();
-                    maxParts = Math.max(maxParts, cache.get2());
+                    partitionedCaches.add(new T2<>(cache, parts));
+                    tasks += parts;
+                    maxParts = Math.max(maxParts, parts);
                 }
             }
 
@@ -331,15 +314,10 @@ public class ThinClientCacheDataTransferrer extends AbstractCacheDataTransferrer
             maxPartitions = maxParts;
         }
 
-        /** @return Number of scheduled tasks. */
-        private int taskCount() {
-            return taskCnt;
-        }
-
         /** @return Next scan task, or {@code null} when all tasks have been emitted. */
         private synchronized T2<String, Integer> poll() {
             if (wholeCacheIdx < wholeCaches.size())
-                return new T2<>(wholeCaches.get(wholeCacheIdx++).get1(), -1);
+                return wholeCaches.get(wholeCacheIdx++);
 
             while (chunkStart < maxPartitions) {
                 if (currentCache != null && nextPart < endPart)

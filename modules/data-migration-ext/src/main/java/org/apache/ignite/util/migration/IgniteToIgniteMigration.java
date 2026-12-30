@@ -147,12 +147,12 @@ public class IgniteToIgniteMigration {
         if (!mCfg.skipMappings && supports(to, IgniteMigrationCategory.TYPE_MAPPING, mCfg, log))
             new TypeMappingsTransferrer(src, log).transfer(to);
 
-        CacheConfigurationsTransferrer cacheCfgTransferrer = new CacheConfigurationsTransferrer(src, mCfg.cache, log);
+        CacheConfigurationsTransferrer cacheCfgTransferrer = new CacheConfigurationsTransferrer(src, mCfg.getCache(), log);
 
         boolean cacheCfgSupported = supports(to, IgniteMigrationCategory.CACHE_CONFIGURATION, mCfg, log);
         boolean cacheEntrySupported = supports(to, IgniteMigrationCategory.CACHE_ENTRY, mCfg, log);
 
-        if (cacheCfgSupported && !mCfg.cache.skipCacheCreation() && to.origin() instanceof IgniteClient) {
+        if (cacheCfgSupported && !mCfg.getCache().skipCacheCreation() && to.origin() instanceof IgniteClient) {
             log.warning("Thin destination supports only a subset of cache configuration properties. " +
                 "Unsupported settings, including cache store, interceptor and eviction settings, will not be copied.");
         }
@@ -171,7 +171,7 @@ public class IgniteToIgniteMigration {
 
         if (!mCfg.skipDataStructures && to.origin() instanceof IgniteEx dest && cacheEntrySupported) {
             if (cacheCfgSupported) {
-                structuresTransferrer = new DataStructuresTransferrer(src, log, mCfg.cacheData, mCfg.cache.skipCacheCreation(),
+                structuresTransferrer = new DataStructuresTransferrer(src, log, mCfg.cacheData, mCfg.getCache().skipCacheCreation(),
                     mCfg.overwriteDataStructures);
 
                 structuresTransferrer.prepare(dest);
@@ -185,7 +185,7 @@ public class IgniteToIgniteMigration {
         boolean metastorageSupported = supports(to, IgniteMigrationCategory.METASTORAGE_ENTRY, mCfg, log);
 
         if (metastorageSupported)
-            new MetastorageTransferrer(src, log, mCfg.metastorage).transfer(to);
+            new MetastorageTransferrer(src, log, mCfg.getMetastorage()).transfer(to);
 
         if (cacheEntrySupported)
             new CacheDataTransferrer(src, log, mCfg.cacheData, preparedCaches).transfer(to);
@@ -195,7 +195,7 @@ public class IgniteToIgniteMigration {
 
         if (metastorageSupported) {
             try {
-                new SqlViewsTransferrer(src, log, mCfg.metastorage).transfer(to);
+                new SqlViewsTransferrer(src, log, mCfg.getMetastorage()).transfer(to);
             }
             catch (RuntimeException e) {
                 log.warning("SQL views could not be transferred; cache data migration has completed.", e);
@@ -260,7 +260,7 @@ public class IgniteToIgniteMigration {
             "Thin cache configuration is limited to ClientCacheConfiguration properties.");
 
         ThinClientCacheConfigurationsTransferrer cacheTransferrer =
-            new ThinClientCacheConfigurationsTransferrer(src, mCfg.cache, log);
+            new ThinClientCacheConfigurationsTransferrer(src, mCfg.getCache(), log);
 
         Set<Integer> transferredTypeIds = Collections.emptySet();
 

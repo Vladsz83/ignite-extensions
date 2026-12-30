@@ -29,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.cache.expiry.CreatedExpiryPolicy;
 import javax.cache.expiry.Duration;
@@ -57,11 +58,9 @@ import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.lang.IgniteCallable;
 import org.apache.ignite.plugin.AbstractTestPluginProvider;
 import org.apache.ignite.plugin.PluginContext;
-import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.util.migration.AbstractMigrationTest;
-import org.apache.ignite.util.migration.IgniteMigrationCategory;
 import org.apache.ignite.util.migration.IgniteMigrationConfiguration;
-import org.apache.ignite.util.migration.IgniteMigrationConsumer;
+import org.apache.ignite.util.migration.category.cache.data.CacheMigrationEntry;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
@@ -71,6 +70,8 @@ import static org.apache.ignite.internal.util.typedef.X.hasCause;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.testframework.GridTestUtils.cartesianProduct;
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assume.assumeTrue;
 
 /** Cluster-to-cluster cache data migration tests. */
@@ -127,7 +128,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             dest.cluster().state(ClusterState.ACTIVE);
     }
 
-    /** Tests a write failure stops the cache-data pipeline and preserves the cause. */
+    /** Tests that a write failure stops the cache-data pipeline and preserves the cause. */
     @Test
     public void testWorkerFailureStopsMigration() throws Exception {
         RuntimeException failure = new RuntimeException("Simulated cache write failure");
@@ -139,7 +140,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         assertTrue(hasCause(err, "Simulated cache write failure", RuntimeException.class));
     }
 
-    /** Destroying the source cache during transfer makes a reader fail and stops the pipeline. */
+    /** Tests that destroying the source cache during a scan stops the pipeline. */
     @Test
     public void testReadFailureStopsMigration() throws Exception {
         checkWorkerFailure(() -> src.destroyCache("worker-failure"));
@@ -147,6 +148,9 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
     /** Triggers the failure while two readers feed a single-slot queue. */
     private Throwable checkWorkerFailure(Runnable onEntry) throws Exception {
+        // The test consumer replaces the destination. Only the source client and storage mode affect this scenario.
+        assumeTrue(destInMem && destThick);
+
         startClusters();
 
         IgniteCache<Integer, Integer> cache = src.createCache(new CacheConfiguration<Integer, Integer>("worker-failure")
@@ -155,43 +159,25 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         for (int i = 0; i < 100; i++)
             cache.put(i, i);
 
-        IgniteMigrationConsumer<?> dest = destinationEndpoint(destThick);
+        AtomicBoolean first = new AtomicBoolean(true);
 
-        IgniteMigrationConsumer<Object> receiver = new IgniteMigrationConsumer<>() {
-            @Override public Object origin() {
-                return this;
-            }
-
-            @Override public void connect() {
-                dest.connect();
-            }
-
-            @Override public void close() {
-                dest.close();
-            }
-
-            @Override public <E> void accept(IgniteMigrationCategory category, E entity) {
-                if (category == IgniteMigrationCategory.CACHE_ENTRY)
-                    onEntry.run();
-                else
-                    dest.accept(category, entity);
-            }
-
-            @Override public boolean supports(IgniteMigrationCategory category) {
-                return dest.supports(category);
-            }
-        };
+        // Destroy the cache just once: a second destroy could fail in the writer and mask a reader failure.
+        TestConsumer receiver = new TestConsumer(this, entity -> {
+            if (entity instanceof CacheMigrationEntry && first.compareAndSet(true, false))
+                onEntry.run();
+        });
 
         IgniteMigrationConfiguration cfg = migrationOptions("--cache-data-read-threads", "2", "--cache-data-queue-capacity", "1");
 
-        IgniteException err = org.junit.Assert.assertThrows(IgniteException.class, () -> migrate(srcThick, receiver, cfg));
+        IgniteException err = assertThrows(IgniteException.class, () -> migrate(srcThick, receiver, cfg));
 
+        assertFalse("The writer never received a cache entry", first.get());
         assertTrue(err.getMessage(), err.getMessage().contains("Migration worker failed."));
 
         return err;
     }
 
-    /** */
+    /** Tests that both clusters expose the same primitive and custom values after migration. */
     @Test
     public void testSimpleMigration() throws Exception {
         startClusters();
@@ -217,9 +203,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         strings.put("first", "hello");
         strings.put("second", "world");
 
-        IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
-
-        migrate(srcThick, destThick, mCfg);
+        migrate(srcThick, destThick, new IgniteMigrationConfiguration());
 
         IgniteCache<Integer, Object> mixedCopy = dest.cache("mixed");
         IgniteCache<String, String> stringsCopy = dest.cache("strings");
@@ -236,7 +220,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         assertEquals(person, mixedCopy.get(3));
     }
 
-    /** Thick and thin readers migrate caches with different partition counts, including a sparse backed-up cache. */
+    /** Tests that parallel workers flush partial batches for caches with different partition counts. */
     @Test
     public void testPartitionScanAcrossCachePartitionCounts() throws Exception {
         // Run in memory to speed up the test: partition scheduling depends on affinity and source client type, not persistence.
@@ -261,7 +245,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             sparse.put(i, i * 3);
 
         IgniteMigrationConfiguration migration = migrationOptions("--cache-data-read-threads", "4", "--cache-data-write-threads", "2",
-            "--cache-data-batch-size", "16", "--cache-data-skip-cdc-info");
+            "--cache-data-batch-size", "16", "--cache-data-queue-capacity", "1", "--cache-data-skip-cdc-info");
 
         migrate(srcThick, destThick, migration);
 
@@ -280,7 +264,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             assertEquals(Integer.valueOf(i * 3), sparseCopy.get(i));
     }
 
-    /** */
+    /** Tests that binary schemas and available entry metadata survive migration across cache atomicity modes. */
     @Test
     public void testBinaryMetadataExpiryAndVersions() throws Exception {
         startClusters();
@@ -330,11 +314,10 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             }
         }
 
-        assertNotNull(dest.binary().type(CustomData.class.getName()));
-
         BinaryType srcType = src.binary().type(CustomData.class.getName());
         BinaryType destType = dest.binary().type(CustomData.class.getName());
 
+        assertNotNull(destType);
         assertEquals(srcType.typeId(), destType.typeId());
         assertEquals(srcType.fieldNames(), destType.fieldNames());
 
@@ -342,7 +325,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             dest.context().cacheObjects().binaryContext().metadata0(destType.typeId()).schemaIds());
     }
 
-    /** */
+    /** Tests that rate limits throttle the transfer without dropping entries. */
     @Test
     public void testReadWriteRateLimits() throws Exception {
         // Run in memory to speed up the test and keep storage I/O from obscuring the rate limiters.
@@ -369,9 +352,9 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         assertEquals(4, dest.cache("rate-limited").size());
     }
 
-    /** Expiry timestamps are not migrated when the skip-expiry option is enabled. */
+    /** Tests that skipping entry metadata preserves the default expiry policy and assigns new destination versions. */
     @Test
-    public void testExpiryMetadataIsSkipped() throws Exception {
+    public void testSkipExpireTimeAndCdcInfo() throws Exception {
         // Run in memory to speed up the test: skip-expiry write paths depend on client types, not storage mode.
         assumeTrue(srcInMem && destInMem);
 
@@ -391,6 +374,12 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         assertEquals(10, migrated.size());
 
+        for (IgniteCache<Integer, String> c : List.of(cache, migrated)) {
+            CacheConfiguration<?, ?> cfg = c.getConfiguration(CacheConfiguration.class);
+
+            assertTrue(cfg.getExpiryPolicyFactory().create().getExpiryForCreation().isEternal());
+        }
+
         for (int key = 0; key < 10; key++) {
             assertEquals("value-" + key, migrated.get(key));
 
@@ -399,10 +388,43 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
             assertTrue("Source entry should have expiry [key=" + key + ']', srcRow.get1() > System.currentTimeMillis());
             assertEquals("Destination entry should have no expiry [key=" + key + ']', 0L, (long)destRow.get1());
+
+            if (srcThick)
+                assertNotEquals(srcRow.get2(), destRow.get2());
         }
     }
 
-    /** Migration scans each source partition on its primary node and distributes reads across source servers. */
+    /** Tests that skipping one metadata attribute preserves the other on both destination types. */
+    @Test
+    public void testIndependentMetadataFlags() throws Exception {
+        assumeTrue(srcThick && srcInMem && destInMem);
+
+        startClusters();
+
+        for (boolean skipVer : List.of(true, false)) {
+            String name = skipVer ? "preserve-expiry" : "preserve-version";
+            String flag = skipVer ? "--cache-data-skip-cdc-info" : "--cache-data-skip-expire-time";
+
+            src.createCache(new CacheConfiguration<Integer, String>(name))
+                .withExpiryPolicy(new CreatedExpiryPolicy(new Duration(TimeUnit.MINUTES, 5))).put(1, "value");
+
+            migrate(true, destThick, migrationOptions("--cache-group-names", name, flag));
+
+            T2<Long, GridCacheVersion> from = row(src, name, 1);
+            T2<Long, GridCacheVersion> to = row(dest, name, 1);
+
+            if (skipVer) {
+                assertNotEquals(from.get2(), to.get2());
+                assertTrue(Math.abs(from.get1() - to.get1()) < TimeUnit.SECONDS.toMillis(1));
+            }
+            else {
+                assertEquals(from.get2(), to.get2());
+                assertEquals(0L, (long)to.get1());
+            }
+        }
+    }
+
+    /** Tests that scans run on the primary nodes and distribute reads across source servers. */
     @Test
     public void testPrimaryScanRouting() throws Exception {
         // Run in memory to speed up the test: primary scan routing depends on affinity and client type, not persistence.
@@ -450,57 +472,11 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         }
 
         assertTrue(nonPrimary.toString(), nonPrimary.isEmpty());
-        assertEquals(2, reads.size());
-
-        for (AtomicInteger readCnt : reads.values())
-            assertTrue(readCnt.get() > 0);
-
+        assertEquals(CLUSTER_NODES, reads.size());
         assertEquals(64, reads.values().stream().mapToInt(AtomicInteger::get).sum());
     }
 
-    /** */
-    @Test
-    public void testParallelReadersAndWriters() throws Exception {
-        // Run in memory to speed up the test and keep persistent-storage I/O from obscuring pipeline concurrency.
-        assumeTrue(srcInMem && destInMem);
-
-        startClusters();
-
-        int cacheCnt = 3;
-        int entriesPerCache = 5;
-
-        for (int i = 0; i < cacheCnt; i++) {
-            IgniteCache<Integer, String> cache = src.createCache(new CacheConfiguration<Integer, String>("parallel-" + i)
-                .setAffinity(new RendezvousAffinityFunction(false, 16)));
-
-            for (int j = 0; j < entriesPerCache; j++) {
-                int key = i * entriesPerCache + j;
-
-                cache.put(key, "value-" + key);
-            }
-        }
-
-        String threads = Integer.toString(cacheCnt);
-
-        IgniteMigrationConfiguration mCfg = migrationOptions("--cache-data-read-threads", threads, "--cache-data-write-threads", threads,
-            "--cache-data-batch-size", "3", "--cache-data-skip-cdc-info");
-
-        migrate(srcThick, destThick, mCfg);
-
-        for (int i = 0; i < cacheCnt; i++) {
-            IgniteCache<Integer, String> cache = dest.cache("parallel-" + i);
-
-            assertEquals(entriesPerCache, cache.size());
-
-            for (int j = 0; j < entriesPerCache; j++) {
-                int key = i * entriesPerCache + j;
-
-                assertEquals("value-" + key, cache.get(key));
-            }
-        }
-    }
-
-    /** */
+    /** Tests that SQL tables and their data remain queryable after migration. */
     @Test
     public void testSqlConfigurationMigration() throws Exception {
         // Run in memory to speed up the test: SQL configuration transfer depends on client APIs, not storage mode.
@@ -525,7 +501,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             .anyMatch(cacheCfg -> !cacheCfg.getQueryEntities().isEmpty()));
     }
 
-    /** */
+    /** Tests that DataStreamer copies entries but rejects requests to preserve conflict versions. */
     @Test
     public void testDataStreamer() throws Exception {
         // Run in memory to speed up the test: DataStreamer API and metadata handling do not depend on storage mode.
@@ -557,22 +533,22 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             IgniteMigrationConfiguration rejectCfg = migrationOptions("--cache-data-use-data-streamer", "--cache-data-skip-expire-time",
                 "--cache-group-names", "metadata");
 
-            Throwable err = assertThrows(
+            assertThrows(
                 log,
                 () -> {
                     migrate(true, true, rejectCfg);
+
                     return null;
                 },
                 IgniteException.class,
                 "DataStreamer cannot preserve cache entry conflict versions"
             );
 
-            assertTrue(hasCause(err, "DataStreamer cannot preserve cache entry conflict versions", Throwable.class));
             assertEquals(0, dest.cache("streamer-metadata").size());
         }
     }
 
-    /** DataStreamer overwrite can transfer binary objects without their Java classes on destination servers. */
+    /** Tests that DataStreamer can overwrite binary values without their Java classes on destination servers. */
     @Test
     public void testDataStreamerOverwriteWithoutValueClass() throws Exception {
         // DataStreamer requires a thick destination; binary handling does not depend on persistence.
@@ -625,7 +601,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         assertEquals("source", migrated.field("value"));
     }
 
-    /** */
+    /** Tests that a missing conflict resolver prevents writes to the destination. */
     @Test
     public void testMissingConflictResolver() throws Exception {
         // Run in memory to speed up the test: resolver configuration is independent of storage mode.
@@ -639,21 +615,21 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         src.createCache(new CacheConfiguration<Integer, String>("versions")).put(1, "value");
 
-        Throwable err = assertThrows(
+        assertThrows(
             log,
             () -> {
                 migrate(srcThick, destThick, new IgniteMigrationConfiguration());
+
                 return null;
             },
             IgniteException.class,
             "Conflict resolution must be configured"
         );
 
-        assertTrue(hasCause(err, "Conflict resolution must be configured", Throwable.class));
         assertEquals(0, dest.cache("versions").size());
     }
 
-    /** Empty source caches do not need conflict resolution or conflict-aware DataStreamer writes. */
+    /** Tests that empty caches can migrate without a conflict resolver, with or without DataStreamer. */
     @Test
     public void testEmptyCacheWithoutConflictResolver() throws Exception {
         // Resolver validation requires thick endpoints and does not depend on the clusters' storage mode.
@@ -678,7 +654,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         assertEquals(0, dest.cache("empty-versions").size());
     }
 
-    /** DataStreamer rejects expiry preservation before creating caches or writing entries. */
+    /** Tests that DataStreamer rejects expiry preservation before creating destination caches. */
     @Test
     public void testDataStreamerExpiryValidation() throws Exception {
         // DataStreamer requires a thick destination; only a thick source exposes expiry. Storage mode does not affect validation.
@@ -692,7 +668,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
 
         IgniteMigrationConfiguration cfg = migrationOptions("--cache-data-use-data-streamer", "--cache-data-skip-cdc-info");
 
-        GridTestUtils.assertThrows(
+        assertThrows(
             log,
             () -> {
                 migrate(true, true, cfg);
@@ -706,7 +682,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
         assertNull(dest.cache("expiry-validation"));
     }
 
-    /** */
+    /** Tests that query fields, aliases and supported indexes are preserved. */
     @Test
     public void testQueryEntityMigration() throws Exception {
         // Run in memory to speed up the test: query-entity conversion depends on client APIs, not storage mode.
@@ -752,7 +728,7 @@ public class CacheDataMigrationTest extends AbstractMigrationTest {
             assertEquals(entity.getIndexes(), migratedEntity.getIndexes());
     }
 
-    /** A repeated migration applies the destination conflict resolver. */
+    /** Tests that a repeated migration applies the destination conflict resolver. */
     @Test
     public void testConflictResolverOnRepeatedMigration() throws Exception {
         // Run in memory to speed up the test: conflict resolution during writes does not require persistent storage.

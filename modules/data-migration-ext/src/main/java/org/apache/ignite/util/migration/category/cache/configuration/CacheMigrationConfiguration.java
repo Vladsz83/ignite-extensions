@@ -70,7 +70,7 @@ public class CacheMigrationConfiguration {
     }
 
     /** @return Cache configuration transformer. */
-    public Function<CacheConfiguration<?, ?>, CacheConfiguration<?, ?>> cacheConfigurationTransformer() {
+    Function<CacheConfiguration<?, ?>, CacheConfiguration<?, ?>> cacheConfigurationTransformer() {
         return cacheCfgTransformer;
     }
 

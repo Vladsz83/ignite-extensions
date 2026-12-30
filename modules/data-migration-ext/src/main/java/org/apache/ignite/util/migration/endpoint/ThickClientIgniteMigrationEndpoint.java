@@ -123,11 +123,8 @@ public class ThickClientIgniteMigrationEndpoint implements IgniteMigrationConsum
         }
     }
 
-    /** Creates a cache on the destination. */
+    /** Creates the destination cache with the original cache type and SQL flag. */
     private void acceptCacheConfiguration(CacheConfigurationMigrationEntity cache) {
-        if (ig == null)
-            throw new IgniteException("Migration destination is not connected.");
-
         String name = cache.configuration().getName();
 
         try {
@@ -175,7 +172,6 @@ public class ThickClientIgniteMigrationEndpoint implements IgniteMigrationConsum
             if (!ig.cluster().state().active())
                 throw new IgniteException("Migration requires an active cluster.");
         }
-
     }
 
     /** {@inheritDoc} */
@@ -189,8 +185,8 @@ public class ThickClientIgniteMigrationEndpoint implements IgniteMigrationConsum
     }
 
     /** Creates a type-mismatch exception with the expected and actual classes. */
-    private static IgniteException typeMismatch(String subject, Class<?> expected, Object actual) {
-        return new IgniteException("Unexpected type for " + subject + " [expected=" + expected.getName() +
+    private static IgniteException typeMismatch(String subj, Class<?> expected, Object actual) {
+        return new IgniteException("Unexpected type for " + subj + " [expected=" + expected.getName() +
             ", actual=" + (actual == null ? "null" : actual.getClass().getName()) + "].");
     }
 }

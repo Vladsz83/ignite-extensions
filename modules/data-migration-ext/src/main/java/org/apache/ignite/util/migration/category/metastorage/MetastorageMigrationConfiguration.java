@@ -17,79 +17,84 @@
 
 package org.apache.ignite.util.migration.category.metastorage;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
-import java.util.Objects;
+import java.util.Locale;
+import java.util.Set;
+import org.apache.ignite.internal.management.api.Argument;
+import org.apache.ignite.internal.util.typedef.internal.A;
 
 /** Metastorage migration settings. */
 public class MetastorageMigrationConfiguration {
     /** */
-    private final List<MetastorageKeyFilter> filters = new ArrayList<>();
+    @Argument(optional = true, description = "Metastorage keys to copy, or * for all portable keys", example = "key1[,key2,...]")
+    private String keys;
 
-    /** Additional exact keys selected for transfer; {@code *} selects all keys. */
-    private final List<String> includedKeys = new ArrayList<>();
+    /** */
+    @Argument(optional = true, description = "Metastorage key prefixes to copy", example = "prefix1[,prefix2,...]")
+    private String prefixes;
 
-    /** Additional key prefixes selected for transfer. */
-    private final List<String> includedPrefixes = new ArrayList<>();
+    /** */
+    @Argument(optional = true, description = "Metastorage keys to exclude (case-insensitive)", example = "key1[,key2,...]")
+    private String skipKeys;
 
-    /** @return Additional exact keys selected for transfer. */
-    public List<String> includedKeys() {
-        return Collections.unmodifiableList(includedKeys);
+    /** */
+    @Argument(optional = true, description = "Metastorage key prefixes to exclude (case-insensitive)", example = "prefix1[,prefix2,...]")
+    private String skipPrefixes;
+
+    /** Case-sensitive selection, with {@code *} denoting all portable keys. */
+    private Set<String> includedKeys = Set.of();
+
+    /** Source key prefixes to include. */
+    private Set<String> includedPrefixes = Set.of();
+
+    /** Lowercase exclusions apply to both selected keys and SQL views. */
+    private Set<String> excludedKeys = Set.of();
+
+    /** Lowercase prefixes of excluded keys. */
+    private Set<String> excludedPrefixes = Set.of();
+
+    /** Parses the selection once before opening either connection. */
+    public void prepare() {
+        includedKeys = parse(keys);
+        includedPrefixes = parse(prefixes);
+        excludedKeys = parse(skipKeys == null ? null : skipKeys.toLowerCase(Locale.ROOT));
+        excludedPrefixes = parse(skipPrefixes == null ? null : skipPrefixes.toLowerCase(Locale.ROOT));
     }
 
-    /** @param keys Additional exact keys selected for transfer; {@code *} selects all keys. */
-    public void setIncludedKeys(List<String> keys) {
-        replace(includedKeys, keys);
+    /** Rejects empty elements because an empty prefix would match every key. */
+    private static Set<String> parse(String val) {
+        if (val == null)
+            return Set.of();
+
+        Set<String> vals = Set.copyOf(List.of(val.split(",", -1)));
+
+        A.ensure(!vals.contains(""), "Metastorage keys and prefixes must not be empty.");
+
+        return vals;
     }
 
-    /** @return Additional key prefixes selected for transfer. */
-    public List<String> includedPrefixes() {
-        return Collections.unmodifiableList(includedPrefixes);
+    /** @return Whether the user selected any keys or prefixes. */
+    boolean hasSelection() {
+        return !includedKeys.isEmpty() || !includedPrefixes.isEmpty();
     }
 
-    /** @param prefixes Additional nonempty key prefixes selected for transfer. */
-    public void setIncludedPrefixes(List<String> prefixes) {
-        replace(includedPrefixes, prefixes);
+    /** @return Whether the wildcard selects all portable keys before exclusions. */
+    boolean allKeysSelected() {
+        return includedKeys.contains("*");
     }
 
-    /** Replaces selected keys or prefixes. */
-    private static void replace(List<String> target, List<String> vals) {
-        List<String> checked = new ArrayList<>();
-
-        for (String val : vals) {
-            if (val == null || val.isEmpty())
-                throw new IllegalArgumentException("Metastorage keys and prefixes must not be empty.");
-
-            checked.add(val);
-        }
-
-        target.clear();
-        target.addAll(checked);
+    /** Checks the case-sensitive keys and prefixes when the wildcard is absent. */
+    boolean matchesKeyOrPrefix(String key) {
+        return matches(key, includedKeys, includedPrefixes);
     }
 
-    /**
-     * Adds a records filter.
-     *
-     * @param filter Key filter to apply.
-     * @return {@code this} for chaining.
-     */
-    public MetastorageMigrationConfiguration filter(MetastorageKeyFilter filter) {
-        filters.add(Objects.requireNonNull(filter));
-
-        return this;
+    /** Checks a normalized metastorage key against the exclusions. */
+    boolean excluded(String normalized) {
+        return matches(normalized, excludedKeys, excludedPrefixes);
     }
 
-    /** @return Record filters. */
-    public List<MetastorageKeyFilter> filters() {
-        return Collections.unmodifiableList(filters);
-    }
-
-    /** @param filters Records filters. */
-    public void setFilters(List<MetastorageKeyFilter> filters) {
-        this.filters.clear();
-
-        for (MetastorageKeyFilter f : filters)
-            this.filters.add(Objects.requireNonNull(f));
+    /** Checks exact keys first, then prefixes. */
+    private static boolean matches(String key, Set<String> keys, Set<String> prefixes) {
+        return keys.contains(key) || !prefixes.isEmpty() && prefixes.stream().anyMatch(key::startsWith);
     }
 }

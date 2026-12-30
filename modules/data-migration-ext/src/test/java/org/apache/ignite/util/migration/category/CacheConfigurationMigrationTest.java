@@ -17,16 +17,12 @@
 
 package org.apache.ignite.util.migration.category;
 
-import java.util.Arrays;
+import java.io.File;
 import java.util.Collection;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.cache.Cache;
 import javax.cache.configuration.FactoryBuilder;
-import javax.cache.expiry.CreatedExpiryPolicy;
-import javax.cache.expiry.Duration;
-import javax.cache.expiry.ExpiryPolicy;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.Ignition;
@@ -47,11 +43,8 @@ import org.apache.ignite.cache.store.CacheStoreSessionListener;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.processors.cache.DynamicCacheDescriptor;
-import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.processors.query.QueryEntityEx;
-import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.lang.IgniteCallable;
-import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.ListeningTestLogger;
 import org.apache.ignite.testframework.LogListener;
 import org.apache.ignite.util.migration.AbstractMigrationTest;
@@ -65,6 +58,7 @@ import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
+import static org.apache.ignite.testframework.GridTestUtils.cartesianProduct;
 
 /** Cluster-to-cluster cache configuration migration tests. */
 @RunWith(Parameterized.class)
@@ -80,15 +74,10 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
     /** Endpoint pairs. */
     @Parameterized.Parameters(name = "sourceThick={0}, destinationThick={1}")
     public static Collection<Object[]> endpoints() {
-        return Arrays.asList(new Object[][] {
-            {false, false},
-            {false, true},
-            {true, false},
-            {true, true}
-        });
+        return cartesianProduct(List.of(false, true), List.of(false, true));
     }
 
-    /** Separately serialized cache fields are restored before transformation and thick destination cache creation. */
+    /** Tests that separately serialized fields are restored before cache transformation and creation. */
     @Test
     public void testSeparatelySerializedCacheConfiguration() throws Exception {
         Assume.assumeTrue(srcThick);
@@ -142,7 +131,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
             cfg.getEvictionPolicyFactory() != null && cfg.getEvictionFilter() != null;
     }
 
-    /** Basic configurations can be transferred without separately serialized fields. */
+    /** Tests that skipping enrichment disables store operations and omits separately serialized fields. */
     @Test
     public void testSkipCacheConfigurationEnrichment() throws Exception {
         // Enrichment is available only on a thick source; verify both destination connection types.
@@ -172,7 +161,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertFalse(actual.isWriteThrough());
     }
 
-    /** Missing interceptor classes fail enrichment unless separately serialized fields are skipped. */
+    /** Tests that missing interceptor classes prevent migration unless enrichment is skipped. */
     @Test
     public void testMissingCacheConfigurationClass() throws Exception {
         // Enrichment is specific to thick sources; both destination types must support the reduced configuration.
@@ -180,7 +169,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         String clsName = "migration.unavailable.IsolatedInterceptor";
 
-        GridTestUtils.assertThrows(log, () -> Class.forName(clsName), ClassNotFoundException.class, clsName);
+        assertThrows(log, () -> Class.forName(clsName), ClassNotFoundException.class, clsName);
 
         startClusters();
 
@@ -201,7 +190,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         IgniteMigrationConfiguration cfg = migrationOptions("--cache-data-skip-cdc-info");
 
-        Throwable err = GridTestUtils.assertThrows(
+        Throwable err = assertThrows(
             log,
             () -> {
                 migrate(true, destThick, cfg);
@@ -231,7 +220,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
     /** {@inheritDoc} */
     @Override protected String sourceServerClassPath() throws Exception {
-        return new java.io.File(getClass().getResource("/migration/isolated/").toURI()).getAbsolutePath();
+        return new File(getClass().getResource("/migration/isolated/").toURI()).getAbsolutePath();
     }
 
     /** {@inheritDoc} */
@@ -239,7 +228,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         return true;
     }
 
-    /** */
+    /** Tests that filtered and unfiltered migrations reject existing caches before writing entries. */
     @Test
     public void testExistingCacheFails() throws Exception {
         // Use only the thick source to speed up the test; both destination APIs still check the existing-cache error.
@@ -250,35 +239,24 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         src.createCache(new CacheConfiguration<Integer, String>("selected").setGroupName("included")).put(1, "source");
         dest.createCache(new CacheConfiguration<Integer, String>("selected")).put(3, "retain");
 
-        IgniteMigrationConfiguration mCfg = migrationOptions("--cache-group-names", "included");
+        for (IgniteMigrationConfiguration cfg : List.of(migrationOptions("--cache-group-names", "included"), migrationOptions())) {
+            assertThrows(
+                log,
+                () -> {
+                    migrate(srcThick, destThick, cfg);
 
-        assertThrows(
-            log,
-            () -> {
-                migrate(srcThick, destThick, mCfg);
+                    return null;
+                },
+                CacheExistsException.class,
+                "Destination cache already exists"
+            );
 
-                return null;
-            },
-            CacheExistsException.class,
-            "Destination cache already exists"
-        );
-
-        src.createCache(new CacheConfiguration<Integer, String>("plain")).put(1, "source");
-        dest.createCache(new CacheConfiguration<Integer, String>("plain")).put(3, "retain");
-
-        assertThrows(
-            log,
-            () -> {
-                migrate(srcThick, destThick, new IgniteMigrationConfiguration());
-
-                return null;
-            },
-            CacheExistsException.class,
-            "Destination cache already exists"
-        );
+            assertNull(dest.cache("selected").get(1));
+            assertEquals("retain", dest.cache("selected").get(3));
+        }
     }
 
-    /** */
+    /** Tests that the filter selects cache groups and ungrouped caches by name. */
     @Test
     public void testCacheGroupFilter() throws Exception {
         startClusters();
@@ -306,7 +284,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertNull(dest.cache("excluded"));
     }
 
-    /** Thick and thin migration preserve the supported cache settings, including affinity and query entities. */
+    /** Tests that both client types preserve supported cache settings, including affinity and query entities. */
     @Test
     public void testCacheConfigurationIsPreserved() throws Exception {
         startClusters();
@@ -387,20 +365,29 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         }
     }
 
-    /** Cache configuration transformers can rename caches and change settings while entries are migrated. */
+    /** Tests that a transformer can skip caches, rename them and change affinity without losing source partitions. */
     @Test
     public void testCacheConfigurationTransformers() throws Exception {
         startClusters();
 
-        src.createCache(new CacheConfiguration<Integer, String>("replicated")
+        IgniteCache<Integer, String> cache = src.createCache(new CacheConfiguration<Integer, String>("replicated")
             .setCacheMode(CacheMode.REPLICATED)
-            .setBackups(0)).put(1, "value");
+            .setAffinity(new RendezvousAffinityFunction(false, 64)));
+
+        // A scan scheduled with the transformed partition count would miss this key.
+        int key = partitionKeys(cache, 63, 1, 0).get(0);
+
+        cache.put(key, "value");
+        src.createCache(new CacheConfiguration<Integer, String>("ignored")).put(1, "ignored");
 
         AtomicInteger cacheSelections = new AtomicInteger();
         IgniteMigrationConfiguration mCfg = new IgniteMigrationConfiguration();
 
         mCfg.getCache().setCacheConfigurationTransformer(cfg -> {
             cacheSelections.incrementAndGet();
+
+            if (cfg.getName().equals("ignored"))
+                return null;
 
             return cfg.setName("partitioned")
                 .setCacheMode(CacheMode.PARTITIONED)
@@ -412,12 +399,13 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         IgniteCache<Object, Object> copy = dest.cache("partitioned");
 
-        assertEquals(1, cacheSelections.get());
+        assertEquals(2, cacheSelections.get());
         assertEquals(1, copy.size());
-        assertEquals("value", copy.get(1));
+        assertEquals("value", copy.get(key));
         assertNull(dest.cache("replicated"));
+        assertNull(dest.cache("ignored"));
 
-        CacheConfiguration<?, ?> destCfg = dest.cache("partitioned").getConfiguration(CacheConfiguration.class);
+        CacheConfiguration<?, ?> destCfg = copy.getConfiguration(CacheConfiguration.class);
 
         RendezvousAffinityFunction destAff = (RendezvousAffinityFunction)destCfg.getAffinity();
 
@@ -427,51 +415,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertFalse(destAff.isExcludeNeighbors());
     }
 
-    /** Java migration configuration can skip per-entry expiry and conflict-version metadata. */
-    @Test
-    public void testSkipExpireTimeAndCdcInfo() throws Exception {
-        // Use only the thick source to speed up the test; thin sources do not expose expiry or conflict versions.
-        Assume.assumeTrue(srcThick);
-
-        startClusters();
-
-        IgniteCache<Integer, String> cache = src.createCache(new CacheConfiguration<>("testCache"));
-
-        cache.withExpiryPolicy(CreatedExpiryPolicy.factoryOf(new Duration(TimeUnit.MINUTES, 5)).create())
-            .put(1, "value");
-
-        T2<Long, GridCacheVersion> srcRow = row(src, "testCache", 1);
-
-        assertTrue(srcRow.get1() > System.currentTimeMillis());
-
-        CacheConfiguration<Integer, String> srcCfg = cache.getConfiguration(CacheConfiguration.class);
-
-        ExpiryPolicy srcExpiry = srcCfg.getExpiryPolicyFactory().create();
-
-        assertTrue(srcExpiry.getExpiryForCreation().isEternal());
-
-        IgniteMigrationConfiguration mCfg = migrationOptions("--cache-data-skip-expire-time", "--cache-data-skip-cdc-info");
-
-        migrate(srcThick, destThick, mCfg);
-
-        IgniteCache<Integer, String> migrated = dest.cache("testCache");
-
-        CacheConfiguration<Integer, String> destCfg = migrated.getConfiguration(CacheConfiguration.class);
-
-        T2<Long, GridCacheVersion> destRow = row(dest, "testCache", 1);
-
-        assertEquals("value", migrated.get(1));
-
-        ExpiryPolicy destExpiry = destCfg.getExpiryPolicyFactory().create();
-
-        assertTrue(destExpiry.getExpiryForCreation().isEternal());
-        assertEquals(0L, (long)destRow.get1());
-
-        if (srcThick)
-            assertFalse(srcRow.get2().equals(destRow.get2()));
-    }
-
-    /** */
+    /** Tests that skipping creation reuses existing caches and leaves missing empty caches absent. */
     @Test
     public void testSkipCacheCreation() throws Exception {
         // Use only the thick source to speed up the test; both destination APIs still exercise disabled cache creation.
@@ -492,7 +436,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertNull(dest.cache("missing"));
     }
 
-    /** Missing destination caches are not created when cache creation is disabled. */
+    /** Tests that writing to a missing cache fails when creation is disabled. */
     @Test
     public void testSkipCacheCreationWithMissingDestination() throws Exception {
         // Use only the thick source to speed up the test; the missing-cache write is checked with both destination APIs.
@@ -518,7 +462,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertNull(dest.cache("missing"));
     }
 
-    /** Existing destination caches are accepted when configured. */
+    /** Tests that an existing destination cache retains entries absent from the source. */
     @Test
     public void testCreateCacheIfNotExists() throws Exception {
         // Use only the thick source to speed up the test; both destination APIs still check existing-cache handling.
@@ -535,7 +479,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertEquals("retained", dest.cache("existing").get(2));
     }
 
-    /** Duplicate transformed names fail before creating caches or writing data, regardless of cache creation settings. */
+    /** Tests that duplicate transformed names fail before cache creation or data transfer. */
     @Test
     public void testDuplicateTransformedCacheNames() throws Exception {
         startClusters();
@@ -587,7 +531,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertNull(dest.cache("duplicate").get(2));
     }
 
-    /** */
+    /** Tests that schema changes, indexes and dependent views survive migration and a subsequent rerun. */
     @Test
     public void testSqlSchema() throws Exception {
         // Thin migration does not transfer SQL views or distributed metastorage records.
@@ -611,9 +555,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         sql(src, "CREATE VIEW API_VIEW AS SELECT _KEY, _VAL FROM API_TABLE");
 
-        IgniteMigrationConfiguration sqlCfg = new IgniteMigrationConfiguration();
-
-        migrate(true, true, sqlCfg);
+        migrate(true, true, new IgniteMigrationConfiguration());
 
         assertEquals(sql(src, "SELECT ID, NAME, AGE FROM MIGRATION_TEST"), sql(dest, "SELECT ID, NAME, AGE FROM MIGRATION_TEST"));
         assertEquals(sql(src, "SELECT * FROM MIGRATION_VIEW"), sql(dest, "SELECT * FROM MIGRATION_VIEW"));
@@ -627,7 +569,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertEquals(sql(src, "SELECT * FROM API_VIEW"), sql(dest, "SELECT * FROM API_VIEW"));
     }
 
-    /** Cache API query entities and SQL-created table configurations retain their SQL-created flags. */
+    /** Tests that caches created by the cache API and SQL DDL retain their SQL-created flags. */
     @Test
     public void testCacheApiAndSqlCacheConfigurations() throws Exception {
         // Thin source configurations do not expose the cache descriptor's SQL-created flag.
@@ -661,7 +603,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertFalse(((QueryEntityEx)migratedEntity).sql());
     }
 
-    /** */
+    /** Tests that a missing dependency skips the affected SQL view without blocking unrelated views on H2 or Calcite. */
     @Test
     public void testPartialSqlMigration() throws Exception {
         // Thin migration does not transfer SQL views or distributed metastorage records.
@@ -669,38 +611,16 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         startClusters();
 
+        if (Boolean.getBoolean("migration.calcite.tests")) {
+            assertTrue(src.context().query().queryEngineConfigured("calcite"));
+            assertTrue(dest.context().query().queryEngineConfigured("calcite"));
+        }
+
         sql(src, "CREATE TABLE INCLUDED (ID INT PRIMARY KEY, VAL VARCHAR) WITH \"CACHE_GROUP=selected\"");
         sql(src, "CREATE TABLE EXCLUDED (ID INT PRIMARY KEY, VAL VARCHAR) WITH \"CACHE_GROUP=excluded\"");
         sql(src, "CREATE VIEW EXCLUDED_VIEW AS SELECT ID FROM EXCLUDED");
         sql(src, "CREATE VIEW INCLUDED_VIEW AS SELECT ID, VAL FROM INCLUDED");
         sql(src, "INSERT INTO INCLUDED VALUES (1, 'value')");
-
-        migrate(true, true, migrationOptions("--cache-group-names", "selected"));
-
-        AtomicInteger views = new AtomicInteger();
-
-        dest.context().distributedMetastorage().iterate("ignite.internal.sql.view.", (key, val) -> views.incrementAndGet());
-
-        assertEquals(1, views.get());
-        assertEquals(List.of(List.of(1, "value")), sql(dest, "SELECT ID, VAL FROM INCLUDED_VIEW"));
-    }
-
-    /** A missing Calcite view dependency does not prevent migration of cache data and other views. */
-    @Test
-    public void testCalciteMissingViewDependency() throws Exception {
-        // The optional profile supplies Calcite; SQL views require thick endpoints.
-        Assume.assumeTrue(Boolean.getBoolean("migration.calcite.tests") && srcThick && destThick);
-
-        startClusters();
-
-        assertTrue(src.context().query().queryEngineConfigured("calcite"));
-        assertTrue(dest.context().query().queryEngineConfigured("calcite"));
-
-        sql(src, "CREATE TABLE INCLUDED (ID INT PRIMARY KEY, VAL VARCHAR) WITH \"CACHE_GROUP=selected\"");
-        sql(src, "CREATE TABLE EXCLUDED (ID INT PRIMARY KEY, VAL VARCHAR) WITH \"CACHE_GROUP=excluded\"");
-        sql(src, "INSERT INTO INCLUDED VALUES (1, 'value')");
-        sql(src, "CREATE VIEW INCLUDED_VIEW AS SELECT ID, VAL FROM INCLUDED");
-        sql(src, "CREATE VIEW EXCLUDED_VIEW AS SELECT ID FROM EXCLUDED");
 
         migrate(true, true, migrationOptions("--cache-group-names", "selected"));
 
@@ -708,7 +628,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         assertNull(dest.context().distributedMetastorage().read("ignite.internal.sql.view.PUBLIC.EXCLUDED_VIEW"));
     }
 
-    /** */
+    /** Tests that a view is skipped when its backing table is excluded from migration. */
     @Test
     public void testViewWithoutSchemaSkipped() throws Exception {
         // Thin migration does not transfer SQL views or distributed metastorage records.
@@ -721,7 +641,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
         migrate(true, true, migrationOptions("--cache-group-names", "empty-group"));
 
-        assertNull(dest.cache("ORPHANED"));
+        assertNull(dest.cache("SQL_PUBLIC_ORPHANED"));
 
         AtomicInteger views = new AtomicInteger();
         dest.context().distributedMetastorage().iterate("ignite.internal.sql.view.", (key, val) -> views.incrementAndGet());
@@ -731,14 +651,11 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
 
     /** Whether the cache descriptor was created from SQL DDL. */
     private static boolean sqlCreated(IgniteEx node, String cacheName) {
-        Collection<DynamicCacheDescriptor> descriptors = node.context().cache().cacheDescriptors().values();
+        DynamicCacheDescriptor desc = node.context().cache().cacheDescriptor(cacheName);
 
-        return descriptors.stream()
-            .filter(desc -> cacheName.equalsIgnoreCase(desc.cacheConfiguration().getName()))
-            .map(DynamicCacheDescriptor::sql)
-            .findFirst()
-            .orElseThrow(() -> new AssertionError("Cache descriptor not found [cache='" + cacheName +
-                "', descriptors=" + descriptors.stream().map(desc -> desc.cacheConfiguration().getName()).toList() + ']'));
+        assertNotNull("Cache descriptor not found: " + cacheName, desc);
+
+        return desc.sql();
     }
 
     /** Custom Rendezvous affinity implementation used to verify thick-client configuration preservation. */
@@ -757,7 +674,7 @@ public class CacheConfigurationMigrationTest extends AbstractMigrationTest {
         }
     }
 
-    /** Checks that migration preserves an existing destination view and never writes its definition directly to metastorage. */
+    /** Tests that migration preserves an existing destination view without overwriting its metastorage entry. */
     @Test
     public void testExistingSqlView() throws Exception {
         Assume.assumeTrue(srcThick && destThick);

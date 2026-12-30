@@ -18,18 +18,18 @@
 package org.apache.ignite.util.migration;
 
 import java.io.IOException;
-import java.lang.management.ManagementFactory;
 import java.net.Socket;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.apache.ignite.Ignition;
 import org.apache.ignite.cache.query.SqlFieldsQuery;
+import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.configuration.ClientConnectorConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
@@ -49,14 +49,12 @@ import org.apache.ignite.internal.util.GridJavaProcess;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.internal.util.typedef.internal.U;
-import org.apache.ignite.lang.IgniteCallable;
 import org.apache.ignite.plugin.AbstractTestPluginProvider;
 import org.apache.ignite.plugin.PluginConfiguration;
 import org.apache.ignite.plugin.PluginContext;
 import org.apache.ignite.plugin.PluginProvider;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
-import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.apache.ignite.testframework.junits.multijvm.IgniteNodeRunner;
 import org.apache.ignite.util.migration.endpoint.ThickClientIgniteMigrationEndpoint;
@@ -64,6 +62,8 @@ import org.apache.ignite.util.migration.endpoint.ThinClientIgniteMigrationEndpoi
 import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.events.EventType.EVT_CACHE_QUERY_OBJECT_READ;
+import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_JVM_PID;
+import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /** Shared cluster fixture and helpers for category-specific migration integration tests. */
 public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
@@ -97,7 +97,7 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
     protected static final int CLUSTER_NODES = 2;
 
     /** Test cluster loopback address. */
-    protected static final String LOOPBACK_HOST = "127.0.0.1";
+    private static final String LOOPBACK_HOST = "127.0.0.1";
 
     /** Source cluster client. */
     protected IgniteEx src;
@@ -185,36 +185,18 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
     /** Starts source and destination clusters with the configured node count. */
     protected void startClusters() throws Exception {
         if (isMultiJvm()) {
-            startServerProcess(SRC + "-0");
-            startServerProcess(SRC + "-1");
+            src = startRemoteCluster(SRC);
+            dest = startRemoteCluster(DEST);
 
-            IgniteConfiguration srcCfg = getConfiguration(SRC + "-control").setClientMode(true);
-            srcCfg.setIgniteInstanceName(SRC + "-control");
-            src = (IgniteEx)Ignition.start(srcCfg);
+            // All servers run locally. Discovery exposes their PIDs without deploying a compute job to each JVM.
+            Set<Integer> pids = new HashSet<>();
 
-            startServerProcess(DEST + "-0");
-            startServerProcess(DEST + "-1");
+            pids.add(U.jvmPid());
 
-            IgniteConfiguration destCfg = getConfiguration(DEST + "-control").setClientMode(true);
-            destCfg.setIgniteInstanceName(DEST + "-control");
-            dest = (IgniteEx)Ignition.start(destCfg);
-
-            assertTrue("Source servers did not join the cluster", GridTestUtils.waitForCondition(
-                () -> src.cluster().forServers().nodes().size() == CLUSTER_NODES, 30_000));
-            assertTrue("Destination servers did not join the cluster", GridTestUtils.waitForCondition(
-                () -> dest.cluster().forServers().nodes().size() == CLUSTER_NODES, 30_000));
-
-            Collection<String> srcJvms = src.compute(src.cluster().forServers()).broadcast(
-                (IgniteCallable<String>)() -> ManagementFactory.getRuntimeMXBean().getName());
-            Collection<String> destJvms = dest.compute(dest.cluster().forServers()).broadcast(
-                (IgniteCallable<String>)() -> ManagementFactory.getRuntimeMXBean().getName());
-
-            assertEquals(CLUSTER_NODES, new HashSet<>(srcJvms).size());
-            assertEquals(CLUSTER_NODES, new HashSet<>(destJvms).size());
-            assertTrue(Collections.disjoint(srcJvms, destJvms));
-            assertFalse(srcJvms.contains(ManagementFactory.getRuntimeMXBean().getName()));
-
-            assertFalse(destJvms.contains(ManagementFactory.getRuntimeMXBean().getName()));
+            for (IgniteEx cluster : List.of(src, dest)) {
+                for (ClusterNode node : cluster.cluster().forServers().nodes())
+                    assertTrue("Expected a separate server JVM: " + node.id(), pids.add(node.attribute(ATTR_JVM_PID)));
+            }
         }
         else {
             startGridsMultiThreaded(0, CLUSTER_NODES);
@@ -224,13 +206,25 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
             startGridsMultiThreaded(CLUSTER_NODES, CLUSTER_NODES);
 
             dest = grid(DEST + "-0");
+
+            assertEquals(CLUSTER_NODES, src.cluster().forServers().nodes().size());
+            assertEquals(CLUSTER_NODES, dest.cluster().forServers().nodes().size());
         }
 
-        assertEquals(CLUSTER_NODES, src.cluster().forServers().nodes().size());
-        assertEquals(CLUSTER_NODES, dest.cluster().forServers().nodes().size());
+        assertTrue(Collections.disjoint(src.cluster().nodes(), dest.cluster().nodes()));
+    }
 
-        assertFalse(src.cluster().nodes().stream().anyMatch(srcNode -> dest.cluster().nodes().stream()
-            .anyMatch(destNode -> destNode.id().equals(srcNode.id()))));
+    /** Starts isolated servers and a local client for test setup and assertions. */
+    private IgniteEx startRemoteCluster(String prefix) throws Exception {
+        for (int i = 0; i < CLUSTER_NODES; i++)
+            startServerProcess(prefix + '-' + i);
+
+        IgniteEx client = (IgniteEx)Ignition.start(getConfiguration(prefix + "-control").setClientMode(true));
+
+        assertTrue("Servers did not join " + prefix,
+            waitForCondition(() -> client.cluster().forServers().nodes().size() == CLUSTER_NODES, 30_000));
+
+        return client;
     }
 
     /** Starts one Ignite server in a dedicated JVM using the test framework's standard node runner. */
@@ -239,23 +233,18 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
 
         int clientPort = cfg.getClientConnectorConfiguration().getPort();
 
+        // Keep the discovery settings: the two clusters must not join each other on the loopback interface.
         String cfgFile = IgniteNodeRunner.storeToFile(cfg, false);
 
-        List<String> jvmArgs = new ArrayList<>(U.jvmArgs());
-
-        jvmArgs.add("-cp");
-        String clsPath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-
+        // GridJavaProcess inherits the test classpath. Only source servers may see the isolated cache classes.
         String extra = name.startsWith(SRC) ? sourceServerClassPath() : null;
+        GridJavaProcess proc = GridJavaProcess.exec(IgniteNodeRunner.class.getName(), cfgFile, log, log::info, null, null, null, extra);
 
-        if (extra != null)
-            clsPath += java.io.File.pathSeparator + extra;
+        serverProcesses.add(proc);
 
-        jvmArgs.add(clsPath);
+        assertTrue("Server did not start [name=" + name + ", port=" + clientPort + ']', waitForCondition(() -> {
+            assertTrue("Server process exited: " + name, proc.getProcess().isAlive());
 
-        serverProcesses.add(GridJavaProcess.exec(IgniteNodeRunner.class.getName(), cfgFile, log, log::info, null, null, jvmArgs, null));
-
-        assertTrue("Server did not start [name=" + name + ", port=" + clientPort + ']', GridTestUtils.waitForCondition(() -> {
             try (Socket ignored = new Socket(LOOPBACK_HOST, clientPort)) {
                 return true;
             }
@@ -299,21 +288,14 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
         return node.context().query().querySqlFields(new SqlFieldsQuery(sql).setSchema("PUBLIC"), false).getAll();
     }
 
-    /** Reads expiration and conflict version on the primary server under the checkpoint lock. */
+    /** Reads the stored expiry and conflict version on the primary without triggering the cache's access expiry policy. */
     protected static T2<Long, GridCacheVersion> row(IgniteEx node, String name, Object key) {
         return node.compute().affinityCall(name, key, () -> {
             GridCacheContext<?, ?> ctx = ((IgniteEx)Ignition.localIgnite()).cachex(name).context();
 
-            ctx.shared().database().checkpointReadLock();
+            CacheDataRow row = ctx.offheap().read(ctx, ctx.toCacheKeyObject(key));
 
-            try {
-                CacheDataRow row = ctx.offheap().read(ctx, ctx.toCacheKeyObject(key));
-
-                return new T2<>(row.expireTime(), row.version().conflictVersion());
-            }
-            finally {
-                ctx.shared().database().checkpointReadUnlock();
-            }
+            return new T2<>(row.expireTime(), row.version().conflictVersion());
         });
     }
 
@@ -427,5 +409,4 @@ public abstract class AbstractMigrationTest extends GridCommonAbstractTest {
             return Objects.hash(name, age, city);
         }
     }
-
 }

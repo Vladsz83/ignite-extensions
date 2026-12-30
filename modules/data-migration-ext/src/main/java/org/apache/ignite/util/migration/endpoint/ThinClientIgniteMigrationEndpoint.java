@@ -17,6 +17,9 @@
 
 package org.apache.ignite.util.migration.endpoint;
 
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.Ignition;
 import org.apache.ignite.cache.CacheExistsException;
@@ -68,51 +71,34 @@ public class ThinClientIgniteMigrationEndpoint implements IgniteMigrationConsume
         if (client == null)
             throw new IgniteException("Migration destination is not connected.");
 
-        Object binary = client.binary();
-
-        if (!(binary instanceof ClientBinary))
-            throw typeMismatch("thin-client binary metadata handler", ClientBinary.class, binary);
-
         switch (category) {
             case BINARY_METADATA:
-                if (!(entity instanceof BinaryMetadata))
+                if (!(entity instanceof BinaryMetadata metadata))
                     throw typeMismatch("migration category " + category, BinaryMetadata.class, entity);
 
-                BinaryMetadata metadata = (BinaryMetadata)entity;
-
-                ((ClientBinary)binary).binaryContext().updateMetadata(metadata.typeId(), metadata, false);
+                binary().binaryContext().updateMetadata(metadata.typeId(), metadata, false);
 
                 return;
 
             case TYPE_MAPPING:
-                if (!(entity instanceof TypeMappingMigrationEntity))
+                if (!(entity instanceof TypeMappingMigrationEntity mapping))
                     throw typeMismatch("migration category " + category, TypeMappingMigrationEntity.class, entity);
 
-                TypeMappingMigrationEntity mapping = (TypeMappingMigrationEntity)entity;
-
                 if (mapping.platformId() != JAVA_ID) {
-                    cfg.getLogger().warning("Thin client cannot register a non-Java platform mapping, leaving it unmapped " +
-                        "[platformId=" + mapping.platformId() + ", typeName='" + mapping.typeName() + "'].");
+                    if (cfg.getLogger() != null) {
+                        cfg.getLogger().warning("Thin client cannot register a non-Java platform mapping, leaving it unmapped " +
+                            "[platformId=" + mapping.platformId() + ", typeName='" + mapping.typeName() + "'].");
+                    }
 
                     return;
                 }
 
-                ((ClientBinary)binary).binaryContext().registerUserClassName(
-                    mapping.typeId(),
-                    mapping.typeName(),
-                    false,
-                    false,
-                    mapping.platformId()
-                );
+                binary().binaryContext().registerUserClassName(mapping.typeId(), mapping.typeName(), false, false, mapping.platformId());
 
                 return;
 
             case CACHE_CONFIGURATION:
-                if (!(entity instanceof CacheConfigurationMigrationEntity))
-                    throw typeMismatch("migration category " + category, CacheConfigurationMigrationEntity.class,
-                        entity);
-
-                acceptCacheConfiguration((CacheConfigurationMigrationEntity)entity);
+                acceptCacheConfiguration(entity, new HashSet<>(client.cacheNames()));
 
                 return;
 
@@ -125,25 +111,53 @@ public class ThinClientIgniteMigrationEndpoint implements IgniteMigrationConsume
         }
     }
 
-    /** Creates a cache on the destination through the thin-client API. */
-    private void acceptCacheConfiguration(CacheConfigurationMigrationEntity cache) {
+    /** {@inheritDoc} */
+    @Override public <E> void acceptAll(IgniteMigrationCategory category, List<E> entities) {
+        if (category != IgniteMigrationCategory.CACHE_CONFIGURATION || entities.isEmpty()) {
+            IgniteMigrationConsumer.super.acceptAll(category, entities);
+
+            return;
+        }
+
         if (client == null)
             throw new IgniteException("Migration destination is not connected.");
 
+        // Fetch the destination names once per batch, not once per source cache.
+        Set<String> names = new HashSet<>(client.cacheNames());
+
+        for (E entity : entities)
+            acceptCacheConfiguration(entity, names);
+    }
+
+    /** Returns the connected client's binary metadata handler. */
+    private ClientBinary binary() {
+        Object binary = client.binary();
+
+        if (binary instanceof ClientBinary hnd)
+            return hnd;
+
+        throw typeMismatch("thin-client binary metadata handler", ClientBinary.class, binary);
+    }
+
+    /** Creates a cache on the destination through the thin-client API. */
+    private void acceptCacheConfiguration(Object entity, Set<String> names) {
+        if (!(entity instanceof CacheConfigurationMigrationEntity cache))
+            throw typeMismatch("cache configuration", CacheConfigurationMigrationEntity.class, entity);
+
         String name = cache.configuration().getName();
-        boolean exists = client.cacheNames().contains(name);
 
-        if (exists && !cache.createCacheIfNotExists())
-            throw new CacheExistsException("Destination cache already exists [cache='" + name + "'].");
+        if (!names.add(name)) {
+            if (!cache.createCacheIfNotExists())
+                throw new CacheExistsException("Destination cache already exists [cache='" + name + "'].");
 
-        if (exists) {
             if (cfg.getLogger() != null && cfg.getLogger().isInfoEnabled())
                 cfg.getLogger().info("Using existing destination cache; its configuration is unchanged [cache='" + name + "'].");
 
             return;
         }
 
-        if (cache.configuration().getAffinity() != null && !(cache.configuration().getAffinity() instanceof RendezvousAffinityFunction)) {
+        if (cfg.getLogger() != null && cache.configuration().getAffinity() != null &&
+            !(cache.configuration().getAffinity() instanceof RendezvousAffinityFunction)) {
             cfg.getLogger().warning("Thin destination cannot represent the cache's custom affinity, " +
                 "using default rendezvous affinity [cache='" + name + "'].");
         }

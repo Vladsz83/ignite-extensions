@@ -18,7 +18,6 @@
 package org.apache.ignite.util.migration.category.metastorage;
 
 import java.io.Serializable;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.apache.ignite.IgniteCheckedException;
@@ -49,11 +48,7 @@ public class MetastorageTransferrer extends AbstractCategoryTransferrer<IgniteEx
      * @param log Logger.
      * @param mCfg Metastorage transfer settings.
      */
-    public MetastorageTransferrer(
-        IgniteEx from,
-        IgniteLogger log,
-        MetastorageMigrationConfiguration mCfg
-    ) {
+    public MetastorageTransferrer(IgniteEx from, IgniteLogger log, MetastorageMigrationConfiguration mCfg) {
         super(from, IgniteMigrationCategory.METASTORAGE_ENTRY, Map.Entry.class, log);
 
         this.mCfg = mCfg;
@@ -61,29 +56,26 @@ public class MetastorageTransferrer extends AbstractCategoryTransferrer<IgniteEx
 
     /** {@inheritDoc} */
     @Override protected void doTransfer(IgniteMigrationConsumer<?> dest) {
-        List<MetastorageKeyFilter> filters = mCfg.filters();
+        // Ignite deserializes each value before invoking the callback. Views have their own transfer stage.
+        if (!mCfg.hasSelection())
+            return;
 
-        boolean allKeys = mCfg.includedKeys().contains("*");
+        boolean allKeys = mCfg.allKeysSelected();
 
-        if (!mCfg.includedKeys().isEmpty() || !mCfg.includedPrefixes().isEmpty()) {
-            log.warning(allKeys
-                ? "All portable metastorage entries are selected, including internal settings; " +
-                    "destination values can be overwritten."
-                : "Explicitly selected metastorage entries can overwrite destination values.");
-        }
+        log.warning(allKeys
+            ? "All portable metastorage entries are selected, including internal settings; destination values can be overwritten."
+            : "Explicitly selected metastorage entries can overwrite destination values.");
 
         try {
             origin.context().distributedMetastorage().iterate("", (key, val) -> {
-                boolean isView = key.toLowerCase(Locale.ROOT).startsWith(VIEW_PREFIX);
-
-                boolean selected = !isView && (allKeys || mCfg.includedKeys().contains(key) ||
-                    mCfg.includedPrefixes().stream().anyMatch(key::startsWith));
-
-                if (!selected || !portable(key) || filters.stream().anyMatch(filter -> filter.test(key))) {
-                    info("Skipped distributed metastorage entry [key='" + key + "', reason='filtered out'].");
-
+                if (!allKeys && !mCfg.matchesKeyOrPrefix(key))
                     return;
-                }
+
+                String normalized = key.toLowerCase(Locale.ROOT);
+
+                if (normalized.startsWith(VIEW_PREFIX) || CLUSTER_ID_TAG_KEY.equals(normalized) ||
+                    GRACEFUL_SHUTDOWN_KEY.equals(normalized) || mCfg.excluded(normalized))
+                    return;
 
                 transferEntity(dest, new T2<>(key, val));
             });
@@ -96,12 +88,5 @@ public class MetastorageTransferrer extends AbstractCategoryTransferrer<IgniteEx
     /** {@inheritDoc} */
     @Override protected String entityDescription(T2<String, Serializable> entry) {
         return "distributed metastorage entry [key='" + entry.getKey() + "']";
-    }
-
-    /** @return Whether the key can be copied by the portability filter. */
-    private static boolean portable(String key) {
-        String normalized = key.toLowerCase(Locale.ROOT);
-
-        return !CLUSTER_ID_TAG_KEY.equals(normalized) && !GRACEFUL_SHUTDOWN_KEY.equals(normalized);
     }
 }

@@ -17,8 +17,8 @@
 
 package org.apache.ignite.util.migration.category.type;
 
+import java.util.HashSet;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.binary.BinaryType;
@@ -32,7 +32,7 @@ import org.apache.ignite.util.migration.category.AbstractCategoryTransferrer;
 /** Transfers binary metadata with a thin-client source. */
 public class ThinClientBinaryMetadataTransferrer extends AbstractCategoryTransferrer<IgniteClient, BinaryMetadata> {
     /** Binary type IDs accepted at the destination by this transfer. */
-    private final Set<Integer> transferredTypeIds = ConcurrentHashMap.newKeySet();
+    private final Set<Integer> transferredTypeIds = new HashSet<>();
 
     /**
      * @param from Connected thin-client source.
@@ -48,22 +48,21 @@ public class ThinClientBinaryMetadataTransferrer extends AbstractCategoryTransfe
     }
 
     /** {@inheritDoc} */
-    @Override protected void onEntityAccepted(IgniteMigrationConsumer<?> dest, BinaryMetadata entity) {
-        transferredTypeIds.add(entity.typeId());
-    }
-
-    /** {@inheritDoc} */
     @Override protected void doTransfer(IgniteMigrationConsumer<?> dest) {
         Object binary0 = origin.binary();
 
         if (!(binary0 instanceof ClientBinary cliBinary))
             throw new IgniteException("Thin source does not expose its binary metadata handler.");
 
+        // The thin client knows only locally cached types. The scan discovers the rest and skips these IDs.
         for (BinaryType type : cliBinary.types()) {
             BinaryMetadata metadata = cliBinary.binaryContext().metadata0(type.typeId());
 
-            if (metadata != null)
+            if (metadata != null) {
                 transferEntity(dest, metadata);
+
+                transferredTypeIds.add(metadata.typeId());
+            }
         }
     }
 

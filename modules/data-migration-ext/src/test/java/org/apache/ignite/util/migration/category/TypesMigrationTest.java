@@ -17,9 +17,10 @@
 
 package org.apache.ignite.util.migration.category;
 
-import java.util.Arrays;
 import java.util.Collection;
+import java.util.List;
 import org.apache.ignite.Ignition;
+import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.client.ClientCacheConfiguration;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.configuration.CacheConfiguration;
@@ -30,6 +31,8 @@ import org.apache.ignite.util.migration.IgniteMigrationConfiguration;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
+
+import static org.apache.ignite.testframework.GridTestUtils.cartesianProduct;
 
 /** Binary cache data and metadata migration across all endpoint combinations. */
 @RunWith(Parameterized.class)
@@ -57,12 +60,7 @@ public class TypesMigrationTest extends AbstractMigrationTest {
     /** Endpoint pairs. */
     @Parameterized.Parameters(name = "sourceThick={0}, destinationThick={1}")
     public static Collection<Object[]> endpoints() {
-        return Arrays.asList(new Object[][] {
-            {false, false},
-            {false, true},
-            {true, false},
-            {true, true}
-        });
+        return cartesianProduct(List.of(false, true), List.of(false, true));
     }
 
     /** {@inheritDoc} */
@@ -70,7 +68,7 @@ public class TypesMigrationTest extends AbstractMigrationTest {
         return true;
     }
 
-    /** Cache data is copied while explicit binary metadata and type mapping creation are disabled. */
+    /** Tests that cache data is copied when binary metadata and type mapping registration are disabled. */
     @Test
     public void testWithDisabledTypesMigration() throws Exception {
         startClusters();
@@ -84,15 +82,18 @@ public class TypesMigrationTest extends AbstractMigrationTest {
         assertNull(dest.binary().type(CustomData.class.getName()));
     }
 
-    /** Binary types migrate when one cache is created through Ignite and another through a thin client. */
+    /** Tests that top-level and nested binary types migrate from caches created through both client APIs. */
     @Test
     public void testDifferentlyCreatedCaches() throws Exception {
         startClusters();
 
         src.createCache(new CacheConfiguration<Integer, CustomData>(KNOWN_CACHE)).put(1, KNOWN_DATA);
 
-        try (IgniteClient client = Ignition.startClient(
-            new ClientConfiguration().setAddresses(thinAddress(SRC + "-1")))) {
+        BinaryObject item = src.binary().builder("migration.ArrayItem").setField("id", 42).build();
+
+        src.cache(KNOWN_CACHE).put(2, src.binary().builder("migration.Container").setField("items", new Object[] {item}).build());
+
+        try (IgniteClient client = Ignition.startClient(new ClientConfiguration().setAddresses(thinAddress(SRC + "-1")))) {
             client.createCache(new ClientCacheConfiguration().setName(OTHER_CACHE));
 
             client.<Integer, OtherData>cache(OTHER_CACHE).put(1, OTHER_DATA);
@@ -102,6 +103,7 @@ public class TypesMigrationTest extends AbstractMigrationTest {
 
         assertMigratedCache(KNOWN_CACHE, KNOWN_DATA);
         assertMigratedCache(OTHER_CACHE, OTHER_DATA);
+        assertNotNull(dest.binary().type("migration.ArrayItem"));
 
         for (Boolean present : dest.compute(dest.cluster().forServers()).broadcast(
             (IgniteCallable<Boolean>)() -> Ignition.localIgnite().binary().type(CustomData.class.getName()) != null))

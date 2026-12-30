@@ -24,7 +24,6 @@ import java.util.function.Function;
 import org.apache.ignite.IgniteDataStreamer;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
-import org.apache.ignite.util.migration.category.cache.data.CacheDataMigrationConfiguration;
 import org.apache.ignite.util.migration.endpoint.ThickClientIgniteMigrationEndpoint;
 import org.junit.Test;
 
@@ -36,7 +35,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
     /** Destination provided by the custom CLI endpoint test. */
     private static IgniteMigrationConsumer<?> commandLineDestination;
 
-    /** Checks that invalid options and conflicting connection settings are rejected before connecting. */
+    /** Tests that invalid options and conflicting connection settings are rejected before connecting. */
     @Test
     public void testInvalidOptions() {
         assertThrows(IllegalArgumentException.class, () -> parse());
@@ -78,14 +77,14 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         }
     }
 
-    /** Checks that help is available even when the other arguments are invalid. */
+    /** Tests that help is available even when the other arguments are invalid. */
     @Test
     public void testHelp() {
         assertEquals(0, IgniteToIgniteMigrationCommandLine.run("--help"));
         assertEquals(0, IgniteToIgniteMigrationCommandLine.run("--src-thin", "invalid", "--help", "--unknown"));
     }
 
-    /** Checks that only explicitly supplied options replace the migration defaults. */
+    /** Tests that only explicitly supplied options replace the migration defaults. */
     @Test
     public void testValidOptions() {
         IgniteMigrationConfiguration cfg = migrationOptions();
@@ -93,11 +92,11 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         assertEquals(1, cfg.cacheData.batchSize());
         assertEquals(1, cfg.cacheData.readThreads());
         assertEquals(1, cfg.cacheData.writeThreads());
+        assertEquals(64, cfg.cacheData.queueCapacity());
         assertFalse(cfg.skipDataStructures);
         assertFalse(cfg.skipBinaryMetadata);
         assertFalse(cfg.skipMappings);
-        assertFalse(cfg.cache.skipCacheCreation());
-        assertEquals(CacheDataMigrationConfiguration.DFLT_QUEUE_CAPACITY, cfg.cacheData.queueCapacity());
+        assertFalse(cfg.getCache().skipCacheCreation());
 
         cfg = parse(
             "--src-thin", "127.0.0.1:10800,127.0.0.1:10801", "--dest-thin-config", "dest-thin.xml",
@@ -111,13 +110,13 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         assertTrue(cfg.cacheData.skipExpireTime());
         assertTrue(cfg.cacheData.skipCdcInfo());
         assertTrue(cfg.skipDataStructures);
-        assertTrue(cfg.cache.skipCacheCreation());
-        assertTrue(cfg.cache.createCacheIfNotExists());
-        assertTrue(cfg.cache.skipCacheConfigEnrichment());
+        assertTrue(cfg.getCache().skipCacheCreation());
+        assertTrue(cfg.getCache().createCacheIfNotExists());
+        assertTrue(cfg.getCache().skipCacheConfigEnrichment());
         assertEquals(3, cfg.cacheData.readThreads());
     }
 
-    /** Checks the DataStreamer settings applied to each new streamer. */
+    /** Tests that a new streamer receives the configured buffer sizes, timeout and overwrite policy. */
     @Test
     public void testDataStreamerSettings() throws Exception {
         startClusters();
@@ -143,7 +142,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         }
     }
 
-    /** Checks that CLI selection applies to metastorage and data structures alongside cache transformation. */
+    /** Tests that cache renaming, metastorage filters and skipping data structures work together. */
     @Test
     public void testMigrateSelectedData() throws Exception {
         startClusters();
@@ -172,7 +171,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         assertNull(dest.context().distributedMetastorage().read("config.private.key"));
     }
 
-    /** Thick-client migration can use DataStreamer and a destination-aware cache transformer from the CLI. */
+    /** Tests that DataStreamer writes to the cache renamed by a destination-aware transformer. */
     @Test
     public void testMigrateWithDataStreamerAndRenamer() throws Exception {
         startClusters();
@@ -190,7 +189,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         assertEquals("value", dest.cache("copy-cli").get(1));
     }
 
-    /** A destination-aware transformer is supported with a thin destination. */
+    /** Tests that a destination-aware transformer works with a thin destination. */
     @Test
     public void testBiCacheConfigurationTransformer() throws Exception {
         startClusters();
@@ -205,7 +204,7 @@ public class IgniteToIgniteMigrationCommandLineTest extends AbstractMigrationTes
         assertEquals("value", dest.cache("thin-thin-bi-function").get(1));
     }
 
-    /** Checks that a custom destination can reuse a preallocated cache. */
+    /** Tests that a custom destination can reuse an existing cache. */
     @Test
     public void testCustomDestination() throws Exception {
         startClusters();

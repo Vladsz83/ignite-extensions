@@ -155,8 +155,10 @@ public class CacheDataTransferrer extends AbstractCacheDataTransferrer<IgniteEx>
 
         return new QueryCursorImpl<>(() -> {
             try {
+                // The scheduler balances work by primary, but ownership may change while a partition is queued.
                 ClusterNode primaryNode = ig.affinity(cache).mapPartitionToNode(part);
 
+                // The internal scan API lets us target that primary and run the metadata reader there in keep-binary mode.
                 CacheQuery<CacheMigrationEntry> qry = cCtx.queries().createScanQuery(
                     null,
                     new CacheEntryMigrationReader(cache, skipExpireTime),

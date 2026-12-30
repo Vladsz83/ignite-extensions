@@ -53,13 +53,13 @@ public class TopologyChangeMigrationTest extends AbstractMigrationTest {
         return super.getConfiguration(name).setIncludeEventTypes(EVT_CACHE_QUERY_OBJECT_READ, EVT_CACHE_OBJECT_PUT);
     }
 
-    /** A source node can join while partition scans are in progress. */
+    /** Tests that migration completes when a source node joins during a scan. */
     @Test
     public void testSourceNodeJoinsDuringMigration() throws Exception {
         checkNodeJoin(SRC);
     }
 
-    /** A destination node can join while cache entries are being written. */
+    /** Tests that migration completes when a destination node joins during transfer. */
     @Test
     public void testDestinationNodeJoinsDuringMigration() throws Exception {
         checkNodeJoin(DEST);
@@ -101,7 +101,7 @@ public class TopologyChangeMigrationTest extends AbstractMigrationTest {
         }
     }
 
-    /** Source partition scans continue on surviving nodes after their primary leaves. */
+    /** Tests that source partition scans continue after the primary leaves. */
     @Test
     public void testSourceNodeLeavesDuringMigration() throws Exception {
         startClusters();
@@ -133,7 +133,7 @@ public class TopologyChangeMigrationTest extends AbstractMigrationTest {
         }
     }
 
-    /** Destination writes continue on surviving nodes after their primary leaves. */
+    /** Tests that destination writes continue after the primary leaves. */
     @Test
     public void testDestinationNodeLeavesDuringMigration() throws Exception {
         startClusters();
@@ -196,13 +196,10 @@ public class TopologyChangeMigrationTest extends AbstractMigrationTest {
 
     /** Starts a throttled migration in a worker thread. */
     private IgniteInternalFuture<?> startMigration(int limit) {
-        IgniteMigrationConfiguration cfg = new IgniteMigrationConfiguration();
+        String rate = Integer.toString(limit);
 
-        cfg.getCacheData().setReadLimitInSec(limit);
-        cfg.getCacheData().setWriteLimitInSec(limit);
-        cfg.getCacheData().setSkipCdcInfo(true);
-        cfg.getCacheData().setSkipExpireTime(true);
-        cfg.getCache().setCreateCacheIfNotExists(true);
+        IgniteMigrationConfiguration cfg = migrationOptions("--cache-data-read-limit-in-sec", rate, "--cache-data-write-limit-in-sec", rate,
+            "--cache-data-skip-cdc-info", "--cache-data-skip-expire-time", "--cache-create-if-not-exists");
 
         return GridTestUtils.runAsync(() -> {
             migrate(true, true, cfg);

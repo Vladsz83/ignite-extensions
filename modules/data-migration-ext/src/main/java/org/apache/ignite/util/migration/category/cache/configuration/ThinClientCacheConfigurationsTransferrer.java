@@ -19,7 +19,9 @@ package org.apache.ignite.util.migration.category.cache.configuration;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import javax.cache.configuration.Factory;
 import javax.cache.expiry.ExpiryPolicy;
 import org.apache.ignite.IgniteLogger;
@@ -34,22 +36,49 @@ import org.apache.ignite.internal.processors.cache.CacheType;
 /** Transfers cache configurations with a thin-client source. */
 public class ThinClientCacheConfigurationsTransferrer extends AbstractCacheConfigurationsTransferrer<IgniteClient> {
     /**
+     * Partition counts by source cache name, captured before the transformer can change affinity or rename the cache.
+     * Callers can use these counts to plan partition scans without requesting each cache configuration again.
+     */
+    private final Map<String, Integer> partitions = new HashMap<>();
+
+    /**
      * @param src Connected thin client.
      * @param cfg Migration settings.
      * @param log Logger.
      */
     public ThinClientCacheConfigurationsTransferrer(IgniteClient src, CacheMigrationConfiguration cfg, IgniteLogger log) {
-        super(src, cfg, true, log);
+        super(src, cfg, log);
+    }
+
+    /**
+     * @param cache Original source cache name.
+     * @return Source partition count, or {@code -1} if the thin protocol did not expose it.
+     */
+    public int partitions(String cache) {
+        return partitions.getOrDefault(cache, -1);
     }
 
     /** {@inheritDoc} */
     @Override List<CacheConfigurationMigrationEntity> sourceCaches() {
         List<CacheConfigurationMigrationEntity> res = new ArrayList<>();
 
-        for (String name : origin.cacheNames()) {
-            CacheConfiguration<?, ?> cacheCfg = toCacheConfiguration(origin.cache(name).getConfiguration());
+        partitions.clear();
 
-            res.add(new CacheConfigurationMigrationEntity(name, cacheCfg, false, CacheType.USER, false));
+        for (String name : origin.cacheNames()) {
+            ClientCacheConfiguration cfg = origin.cache(name).getConfiguration();
+
+            if (!mCfg.includes(name, cfg.getGroupName())) {
+                info("Skipped cache [sourceName='" + name + "', reason='cache or cache group filter'].");
+
+                continue;
+            }
+
+            ClientAffinityConfiguration aff = cfg.getAffinityConfiguration();
+
+            if (aff != null && aff.getPartitions() > 0)
+                partitions.put(name, aff.getPartitions());
+
+            res.add(new CacheConfigurationMigrationEntity(name, toCacheConfiguration(cfg), false, CacheType.USER, false));
         }
 
         return res;

@@ -18,6 +18,8 @@
 package org.apache.ignite.util.migration;
 
 import org.apache.ignite.IgniteException;
+import org.apache.ignite.binary.BinaryObject;
+import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
@@ -52,14 +54,14 @@ public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest 
         return cfg;
     }
 
-    /** Binary metadata transfer works without destination P2P when the extension is installed on servers. */
+    /** Tests that installing the extension on destination servers allows metadata transfer without peer class loading. */
     @Test
     public void testBinaryMetadataWithoutPeerClassLoading() throws Exception {
         noDestP2p = true;
 
         startClusters();
 
-        src.createCache(new org.apache.ignite.configuration.CacheConfiguration<Integer, Object>("binary-no-p2p"))
+        src.createCache(new CacheConfiguration<Integer, Object>("binary-no-p2p"))
             .put(1, src.binary().builder("migration.NoP2pType").setField("field", 42).build());
 
         assertEquals(0, IgniteToIgniteMigrationCommandLine.run(
@@ -68,11 +70,10 @@ public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest 
             "--cache-data-skip-cdc-info"));
 
         assertNotNull(dest.binary().type("migration.NoP2pType"));
-        assertEquals(42, (int)dest.cache("binary-no-p2p").<Integer, org.apache.ignite.binary.BinaryObject>withKeepBinary()
-            .get(1).field("field"));
+        assertEquals(42, (int)dest.cache("binary-no-p2p").<Integer, BinaryObject>withKeepBinary().get(1).field("field"));
     }
 
-    /** A valid XML with one IgniteConfiguration bean loads and produces a client-mode configuration. */
+    /** Tests that the client node uses the discovery settings from XML. */
     @Test
     public void testValidXml() throws Exception {
         try (GenericApplicationContext ctx = context("migration/source.xml")) {
@@ -86,101 +87,68 @@ public class IgniteToIgniteMigrationXmlConfigTest extends AbstractMigrationTest 
         }
     }
 
-    /** XML without an IgniteConfiguration bean is rejected. */
+    /** Tests that a client node configuration requires exactly one IgniteConfiguration bean. */
     @Test
-    public void testNoIgniteConfiguration() throws Exception {
+    public void testInvalidClientNodeXml() throws Exception {
         try (GenericApplicationContext ctx = context("migration/no-ignite.xml")) {
-            assertThrows(
-                null,
-                () -> nodeConfiguration(ctx, "source"),
-                IllegalArgumentException.class,
+            assertThrows(null, () -> nodeConfiguration(ctx, "source"), IllegalArgumentException.class,
                 "Expected exactly one IgniteConfiguration bean for source.");
         }
-    }
 
-    /** XML with multiple IgniteConfiguration beans is rejected. */
-    @Test
-    public void testTwoIgniteConfigurations() throws Exception {
         try (GenericApplicationContext ctx = context("migration/two-ignite.xml")) {
-            assertThrows(
-                null,
-                () -> nodeConfiguration(ctx, "destination"),
-                IllegalArgumentException.class,
+            assertThrows(null, () -> nodeConfiguration(ctx, "destination"), IllegalArgumentException.class,
                 "Expected exactly one IgniteConfiguration bean for destination.");
         }
     }
 
-    /** Thin-client XML requires exactly one ClientConfiguration bean and loads its addresses. */
+    /** Tests that the thin client uses the addresses from XML. */
     @Test
     public void testThinClientXml() throws Exception {
         try (GenericApplicationContext ctx = context("migration/source-thin.xml")) {
-            ClientConfiguration cfg = thinConfiguration(null, AbstractMigrationTest.SRC, ctx);
+            ClientConfiguration cfg = thinConfiguration(null, SRC, ctx);
 
             assertEquals("127.0.0.1:10800", cfg.getAddresses()[0]);
         }
     }
 
-    /** Thin-client connection XML rejects zero or multiple ClientConfiguration beans. */
+    /** Tests that a thin client configuration requires exactly one ClientConfiguration bean. */
     @Test
     public void testInvalidThinClientXml() throws Exception {
         try (GenericApplicationContext ctx = context("migration/no-ignite.xml")) {
-            assertThrows(null, () -> thinConfiguration(null, AbstractMigrationTest.SRC, ctx),
-                IllegalArgumentException.class,
+            assertThrows(null, () -> thinConfiguration(null, SRC, ctx), IllegalArgumentException.class,
                 "Expected exactly one ClientConfiguration bean for src thin-client configuration");
         }
 
         try (GenericApplicationContext ctx = context("migration/two-thin.xml")) {
-            assertThrows(null, () -> thinConfiguration(null, AbstractMigrationTest.DEST, ctx),
-                IllegalArgumentException.class,
+            assertThrows(null, () -> thinConfiguration(null, DEST, ctx), IllegalArgumentException.class,
                 "Expected exactly one ClientConfiguration bean for dest thin-client configuration");
         }
     }
 
-    /** Checks that migration rejects two client nodes connected to the same cluster. */
+    /** Tests that all endpoint combinations reject migration within one cluster and release their connections. */
     @Test
     public void testSameCluster() throws Exception {
         startClusters();
 
-        assertThrows(
-            log,
-            () -> {
-                IgniteToIgniteMigration.start(
-                    ThickClientIgniteMigrationEndpoint.create(getConfiguration(SRC + "-reader").setClientMode(true)),
-                    ThickClientIgniteMigrationEndpoint.create(getConfiguration(SRC + "-writer").setClientMode(true)),
-                    new IgniteMigrationConfiguration(),
-                    log
+        for (boolean srcThick : new boolean[] {false, true}) {
+            for (boolean destThick : new boolean[] {false, true}) {
+                IgniteMigrationConsumer<?> writer = destThick
+                    ? ThickClientIgniteMigrationEndpoint.create(getConfiguration(SRC + "-writer").setClientMode(true))
+                    : ThinClientIgniteMigrationEndpoint.create(new ClientConfiguration().setAddresses(thinAddress(SRC + "-0")));
+
+                assertThrows(
+                    log,
+                    () -> {
+                        migrate(srcThick, writer, new IgniteMigrationConfiguration());
+
+                        return null;
+                    },
+                    IgniteException.class,
+                    "Source and destination must be different clusters."
                 );
 
-                return null;
-            },
-            IgniteException.class,
-            "Source and destination must be different clusters."
-        );
-
-        assertEquals(CLUSTER_NODES, src.cluster().nodes().size());
-    }
-
-    /** Checks that migration rejects a client node and a thin client connected to the same cluster. */
-    @Test
-    public void testSameClusterMixedClients() throws Exception {
-        startClusters();
-
-        assertThrows(
-            log,
-            () -> {
-                IgniteToIgniteMigration.start(
-                    ThickClientIgniteMigrationEndpoint.create(getConfiguration(SRC + "-reader").setClientMode(true)),
-                    ThinClientIgniteMigrationEndpoint.create(new ClientConfiguration().setAddresses(thinAddress(SRC + "-0"))),
-                    new IgniteMigrationConfiguration(),
-                    log
-                );
-
-                return null;
-            },
-            IgniteException.class,
-            "Source and destination must be different clusters."
-        );
-
-        assertEquals(CLUSTER_NODES, src.cluster().nodes().size());
+                assertEquals(CLUSTER_NODES, src.cluster().nodes().size());
+            }
+        }
     }
 }

@@ -24,16 +24,16 @@ import org.apache.ignite.util.migration.IgniteMigrationConfiguration.StreamerArg
 /** Cache data migration configuration. */
 public class CacheDataMigrationConfiguration {
     /** Default maximum number of entries per batch. */
-    public static final int DFLT_BATCH_SIZE = 1;
+    private static final int DFLT_BATCH_SIZE = 1;
 
     /** Default number of queued batches. */
-    public static final int DFLT_QUEUE_CAPACITY = 64;
+    private static final int DFLT_QUEUE_CAPACITY = 64;
 
     /** Default cache-data reader worker count. */
-    public static final int DFLT_READ_THREADS = 1;
+    private static final int DFLT_READ_THREADS = 1;
 
     /** Default cache-data writer worker count. */
-    public static final int DFLT_WRITE_THREADS = 1;
+    private static final int DFLT_WRITE_THREADS = 1;
 
     /** */
     @Argument(optional = true, description = "Entries per batch (" + DFLT_BATCH_SIZE + " by default)")

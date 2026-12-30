@@ -31,7 +31,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -74,12 +73,6 @@ import org.jetbrains.annotations.Nullable;
  * @param <SRC> Type of the source connection used to read from the source cluster.
  */
 public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategoryTransferrer<SRC, CacheMigrationEntry> {
-    /** Progress reporter thread name. */
-    private static final String REPORTER_THREAD_NAME = "migration-cache-log";
-
-    /** Cache data worker thread name. */
-    private static final String WORKER_THREAD_NAME = "cache-data-migration";
-
     /** Migration configuration. */
     private final CacheDataMigrationConfiguration mCfg;
 
@@ -172,26 +165,21 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
 
         readers.set(readThreads);
 
-        ExecutorService exec = Executors.newFixedThreadPool(workers, new IgniteThreadFactory(null, WORKER_THREAD_NAME));
-
-        ScheduledExecutorService reporter = Executors.newSingleThreadScheduledExecutor(
-            new IgniteThreadFactory(null, REPORTER_THREAD_NAME));
+        ExecutorService exec = Executors.newFixedThreadPool(workers, new IgniteThreadFactory(null, "cache-data-migration"));
 
         boolean success = false;
 
         try {
             beforeTransfer(dest);
 
-            reporter.scheduleAtFixedRate(this::logProgress, 1, 1, TimeUnit.MINUTES);
-
             for (int i = 0; i < workers; i++)
                 submitWorker(exec, dest, i < readThreads);
 
+            // All tasks are submitted. Wait for the last worker and report progress without a separate timer thread.
             exec.shutdown();
 
-            while (!exec.awaitTermination(1, TimeUnit.MINUTES)) {
-                // Wait until all workers finish.
-            }
+            while (!exec.awaitTermination(30, TimeUnit.SECONDS))
+                logProgress();
 
             if (workerFailure.get() != null)
                 throw new IgniteException("Migration worker failed.", workerFailure.get());
@@ -204,8 +192,6 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
             throw new IgniteException("Migration interrupted.", e);
         }
         finally {
-            reporter.shutdownNow();
-
             if (!success)
                 exec.shutdownNow();
 
@@ -251,16 +237,14 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
     }
 
     /** Hook run once before the workers start. */
-    protected void beforeTransfer(IgniteMigrationConsumer<?> dest) {
-        // No-op.
-    }
+    protected abstract void beforeTransfer(IgniteMigrationConsumer<?> dest);
 
     /** @return Whether the source scan provides entry versions and expiry timestamps. */
     abstract boolean sourceProvidesEntryMetadata();
 
-    /** @return Whether source conflict versions should be preserved. */
+    /** @return Whether this source supplies conflict versions that must be preserved. */
     protected boolean preserveConflictVersions() {
-        return !mCfg.skipCdcInfo();
+        return sourceProvidesEntryMetadata() && !mCfg.skipCdcInfo();
     }
 
     /** Reads assigned source scans into the bounded writer queue. */
@@ -281,7 +265,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
     }
 
     /** Writes a batch using the best API exposed by the destination connection. */
-    void writeBatch(IgniteMigrationConsumer<?> dest, CacheMigrationBatch batch) {
+    private void writeBatch(IgniteMigrationConsumer<?> dest, CacheMigrationBatch batch) {
         Object origin = dest.origin();
 
         if (origin instanceof IgniteEx ig)
@@ -443,10 +427,10 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         if (destCache == null)
             throw new IgniteException("Destination cache is not available [cache='" + entryBatch.cacheName + "'].");
 
-        boolean keepVer = preserveConflictVersions() && (sourceProvidesEntryMetadata() || entryBatch.hasVersions);
+        boolean keepVer = preserveConflictVersions();
 
         if (mCfg.useDataStreamer()) {
-            if (preserveConflictVersions() && entryBatch.hasVersions || !mCfg.skipExpireTime() && entryBatch.hasExpireTime) {
+            if (keepVer || !mCfg.skipExpireTime() && entryBatch.hasExpireTime) {
                 throw new IgniteException("DataStreamer cannot preserve cache entry metadata. " +
                     "Use '--cache-data-skip-cdc-info' and '--cache-data-skip-expire-time', or disable DataStreamer.");
             }
@@ -474,6 +458,7 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
                 if (expire > 0 && expire <= System.currentTimeMillis())
                     continue;
 
+                // putAllConflict accepts an absolute expiry but also requires a version, even when CDC is skipped.
                 GridCacheVersion ver = keepVer
                     ? entry.version()
                     : destCache.context().versions().next(destCache.context().affinity().affinityTopologyVersion().topologyVersion());
@@ -528,16 +513,14 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         }
     }
 
-    /** Writes a batch to a {@link IgniteClient} with the public client cache APIs. */
+    /** Uses the internal thin-client operation when the public cache API cannot preserve source versions. */
     @SuppressWarnings("unchecked")
     private void writeBatchWithThinClient(IgniteClient dest, CacheMigrationBatch entryBatch) {
         List<CacheMigrationEntry> entries = entryBatch.entries;
 
         ClientCache<Object, Object> cache = dest.cache(entryBatch.cacheName).withKeepBinary();
 
-        boolean keepVer = preserveConflictVersions() && (sourceProvidesEntryMetadata() || entryBatch.hasVersions);
-
-        if (keepVer) {
+        if (preserveConflictVersions()) {
             if (thinConflictWarned.add(entryBatch.cacheName)) {
                 log.warning("Preserving source conflict versions through a thin destination uses Ignite's " +
                     "internal conflict-aware client operation; the destination cluster must have conflict " +
@@ -617,23 +600,22 @@ public abstract class AbstractCacheDataTransferrer<SRC> extends AbstractCategory
         /** Batch entries. */
         private final List<CacheMigrationEntry> entries;
 
-        /** Whether any entry has a conflict version. */
-        private boolean hasVersions;
-
         /** Whether any entry has an expiration timestamp. */
         private boolean hasExpireTime;
 
-        /** @param cacheName Destination cache. @param capacity Initial entry capacity. */
-        CacheMigrationBatch(String cacheName, int capacity) {
+        /**
+         * @param cacheName Destination cache.
+         * @param capacity Initial entry capacity.
+         */
+        private CacheMigrationBatch(String cacheName, int capacity) {
             this.cacheName = cacheName;
             this.entries = new ArrayList<>(capacity);
         }
 
-        /** Adds an entry and records its metadata while the reader is already visiting it. */
-        void add(CacheMigrationEntry entry) {
+        /** Tracks expiry while building the batch so the writer can select the write API without another pass. */
+        private void add(CacheMigrationEntry entry) {
             entry.cacheName(cacheName);
             entries.add(entry);
-            hasVersions |= entry.version() != null;
             hasExpireTime |= entry.expireTime() != null;
         }
 

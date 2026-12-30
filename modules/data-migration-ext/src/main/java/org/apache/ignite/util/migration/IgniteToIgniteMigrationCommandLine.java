@@ -172,16 +172,13 @@ public class IgniteToIgniteMigrationCommandLine {
         A.ensure(cfg.cacheConfigTransformerParameters == null || cfg.cacheConfigTransformer != null,
             "Transformer parameters require '--cache-config-transformer'.");
 
-        if (cfg.cacheData.useDataStreamer()) {
+        if (cfg.cacheData.useDataStreamer())
             A.ensure(cfg.destClientNodeConfig != null, "DataStreamer requires '--dest-client-node-config'.");
-            A.ensure(!cfg.overwriteDataStructures || cfg.streamer.allowOverwrite,
-                "Overwriting data structures with DataStreamer requires '--streamer-allow-overwrite'.");
-        }
 
-        cfg.cache.prepare();
+        cfg.getCache().prepare();
         cfg.cacheData.validate();
-        cfg.streamer.validate(cfg.cacheData.useDataStreamer());
-        cfg.metastorage.prepare();
+        cfg.streamer.validate(cfg.cacheData.useDataStreamer(), cfg.overwriteDataStructures);
+        cfg.getMetastorage().prepare();
 
         return cfg;
     }
@@ -242,9 +239,9 @@ public class IgniteToIgniteMigrationCommandLine {
             transformer.getClass().getMethod("configure", Map.class).invoke(transformer, params);
 
         if (transformer instanceof Function fn)
-            cfg.cache.setCacheConfigurationTransformer(fn);
+            cfg.getCache().setCacheConfigurationTransformer(fn);
         else if (transformer instanceof BiFunction fn)
-            cfg.cache.setCacheConfigurationTransformer(cacheCfg -> (CacheConfiguration<?, ?>)fn.apply(destCfg, cacheCfg));
+            cfg.getCache().setCacheConfigurationTransformer(cacheCfg -> (CacheConfiguration<?, ?>)fn.apply(destCfg, cacheCfg));
         else
             throw new IllegalArgumentException("Cache transformer must implement Function or BiFunction.");
 

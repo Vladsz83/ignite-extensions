@@ -40,7 +40,7 @@ import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 
 /** */
 public class DataStructuresMigrationTest extends AbstractMigrationTest {
-    /** User-cache conflict versions can be preserved without a resolver for data-structure caches. */
+    /** Tests that preserving user-cache versions does not require a resolver for data-structure caches. */
     @Test
     public void testDataStructuresWithUserCacheConflictVersions() throws Exception {
         pluginProvider = UserCacheConflictPlugin::new;
@@ -74,19 +74,19 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         assertTrue(dataStructureCaches > 0);
     }
 
-    /** */
+    /** Tests that data structures retain their values and collection contents after migration. */
     @Test
     public void testDataStructures() throws Exception {
         checkDataStructures(false);
     }
 
-    /** */
+    /** Tests that DataStreamer transfers data structures without a conflict resolver. */
     @Test
     public void testDataStructuresWithDataStreamer() throws Exception {
         checkDataStructures(true);
     }
 
-    /** Data structures do not create missing backing caches when cache creation is disabled. */
+    /** Tests that missing backing caches prevent migration when cache creation is disabled. */
     @Test
     public void testDataStructuresWithoutCacheMigration() throws Exception {
         startClusters();
@@ -104,7 +104,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         assertNull(dest.atomicLong("counter", 0, false));
     }
 
-    /** Different data structures can share an existing destination backing cache. */
+    /** Tests that different data structures can share an existing destination backing cache. */
     @Test
     public void testDistinctStructuresInExistingCache() throws Exception {
         startClusters();
@@ -118,7 +118,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         assertEquals(99, dest.atomicLong("destination", 0, false).get());
     }
 
-    /** Existing named structures are overwritten only when explicitly requested. */
+    /** Tests that existing named structures are overwritten only when explicitly requested. */
     @Test
     public void testExistingStructureOverwrite() throws Exception {
         startClusters();
@@ -146,25 +146,25 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         assertEquals("source", dest.cache("user-cache").get(1));
     }
 
-    /** Existing queues must not be silently overwritten. */
+    /** Tests that replacing an existing queue requires explicit permission. */
     @Test
     public void testExistingQueue() throws Exception {
         checkExistingCollection(true, false);
     }
 
-    /** Existing sets must not be silently overwritten. */
+    /** Tests that replacing an existing set requires explicit permission. */
     @Test
     public void testExistingSet() throws Exception {
         checkExistingCollection(false, false);
     }
 
-    /** DataStreamer also replaces an existing set only after its overwrite configuration is validated. */
+    /** Tests that DataStreamer replaces existing set contents when overwriting is enabled. */
     @Test
     public void testExistingSetWithDataStreamer() throws Exception {
         checkExistingCollection(false, true);
     }
 
-    /** Overwrite must not replace a data structure with one of a different type. */
+    /** Tests that overwriting cannot change a data structure's type. */
     @Test
     public void testOverwriteDifferentStructureType() throws Exception {
         startClusters();
@@ -224,7 +224,7 @@ public class DataStructuresMigrationTest extends AbstractMigrationTest {
         }
     }
 
-    /** */
+    /** Tests that the destination lock does not retain the source owner's state. */
     @Test
     public void testAcquiredLockIsReinitialized() throws Exception {
         startClusters();

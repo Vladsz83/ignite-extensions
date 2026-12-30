@@ -33,7 +33,7 @@ import org.apache.ignite.util.migration.category.metastorage.MetastorageMigratio
 public class IgniteMigrationConfiguration {
     /** Cache selection and creation settings. */
     @NestedArguments
-    final CacheMigrationConfiguration cache = new CacheMigrationConfiguration();
+    private final CacheMigrationConfiguration cache = new CacheMigrationConfiguration();
 
     /** DataStreamer settings use a separate CLI prefix. */
     @NestedArguments
@@ -45,7 +45,7 @@ public class IgniteMigrationConfiguration {
 
     /** Metastorage migration settings. */
     @NestedArguments
-    final MetastorageMigrationConfiguration metastorage = new MetastorageMigrationConfiguration();
+    private final MetastorageMigrationConfiguration metastorage = new MetastorageMigrationConfiguration();
 
     /** */
     @Argument(description = "Source IgniteConfiguration XML file", example = "file")
@@ -113,7 +113,7 @@ public class IgniteMigrationConfiguration {
     public static final class StreamerArguments {
         /** */
         @Argument(optional = true, description = "Allow DataStreamer to overwrite existing entries")
-        boolean allowOverwrite;
+        private boolean allowOverwrite;
 
         /** */
         @Argument(optional = true, description = "DataStreamer buffer size per node")
@@ -136,7 +136,7 @@ public class IgniteMigrationConfiguration {
         private Integer autoFlushFrequency;
 
         /** Rejects invalid options before any data is written. */
-        void validate(boolean enabled) {
+        void validate(boolean enabled, boolean overwriteDataStructures) {
             if (!enabled) {
                 A.ensure(!allowOverwrite && perNodeBufferSize == null && perNodeParallelOperations == null &&
                     perThreadBufferSize == null && timeout == null && autoFlushFrequency == null,
@@ -145,6 +145,8 @@ public class IgniteMigrationConfiguration {
                 return;
             }
 
+            A.ensure(!overwriteDataStructures || allowOverwrite,
+                "Overwriting data structures with DataStreamer requires '--streamer-allow-overwrite'.");
             A.ensure(perNodeBufferSize == null || perNodeBufferSize > 0, "--streamer-per-node-buffer-size must be positive.");
             A.ensure(perNodeParallelOperations == null || perNodeParallelOperations > 0,
                 "--streamer-per-node-parallel-operations must be positive.");
